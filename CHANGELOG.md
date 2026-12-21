@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.1] - 2026-12-21
+
+### Geändert
+- **Antwort auf Agent-Nachricht:** Nach einer per WhatsApp zugestellten Agent-Antwort landet die nächste Nachricht
+  des Kunden in diesem Ticket – auch wenn er vorher `NEU` gesendet oder auf ein anderes Ticket gewechselt hatte.
+  Wurde das Ticket mit der Antwort geschlossen, öffnet eine Rückfrage es wieder (wie bei einer E-Mail-Antwort,
+  sofern Status/Abteilung/Thema das erlauben); ein reines „Danke“ wird nur protokolliert, das Ticket bleibt zu.
+  Kommandos haben weiter Vorrang. Neue Einstellung „Antwort auf Agent-Nachricht (Tage)“, Standard 7, 0 = aus.
+- **Signalwörter** werden ohne Satzzeichen und Emojis verglichen („Danke!“, „Vielen Dank 👍“) und mit Umlauten
+  korrekt klein geschrieben.
+
 ## [1.3.0] - 2026-12-21
 
 ### Changed

@@ -280,6 +280,44 @@ class WhatsAppMapping
     }
 
     /**
+     * Findet das Ticket, auf das ein Mitarbeiter zuletzt per WhatsApp geantwortet hat – sofern der Kunde
+     * seitdem noch nichts geschrieben hat (keine eingehende Nachricht/Aktion danach) und die Antwort
+     * nicht älter als $days Tage ist.
+     *
+     * @param string $phone Telefonnummer
+     * @param int $days Zeitfenster in Tagen (0 = aus)
+     * @return array|null Mapping-Datensatz (Spalte agent_reply_at = Zeitpunkt der Antwort) oder null
+     */
+    public static function findPendingAgentReply($phone, $days)
+    {
+        $days = (int) $days;
+        if ($days <= 0) {
+            return null;
+        }
+        $phone = self::cleanPhone($phone);
+        $prefix = TABLE_PREFIX;
+        $since = date('Y-m-d H:i:s', time() - $days * 86400);
+
+        $sql = "SELECT m.*, a.`created` AS agent_reply_at
+                FROM `{$prefix}whatsapp_messages` a
+                JOIN `{$prefix}whatsapp_mapping` m ON m.`id` = a.`mapping_id`
+                WHERE m.`phone` = " . db_input($phone) . "
+                AND a.`direction` = 'out'
+                AND a.`status` = " . db_input(WhatsAppConstants::MSG_STATUS_AGENT_REPLY) . "
+                AND a.`created` >= " . db_input($since) . "
+                AND NOT EXISTS (
+                    SELECT 1 FROM `{$prefix}whatsapp_messages` i
+                    JOIN `{$prefix}whatsapp_mapping` m2 ON m2.`id` = i.`mapping_id`
+                    WHERE m2.`phone` = m.`phone` AND i.`direction` = 'in' AND i.`id` > a.`id`
+                )
+                ORDER BY a.`id` DESC
+                LIMIT 1";
+
+        $result = db_query($sql);
+        return db_fetch_array($result) ?: null;
+    }
+
+    /**
      * Findet alle Mappings für eine Telefonnummer
      *
      * Gibt alle Mappings (unabhängig vom Status) für eine Telefonnummer

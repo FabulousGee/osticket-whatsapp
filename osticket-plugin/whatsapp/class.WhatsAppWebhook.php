@@ -107,11 +107,21 @@ class WhatsAppWebhook
         // Bestehendes Mapping für diese Telefonnummer suchen
         $mapping = WhatsAppMapping::findOpenByPhone($phone);
 
+        // Hat ein Mitarbeiter zuletzt per WhatsApp geantwortet (und der Kunde seitdem nichts geschrieben)?
+        // Dann gehört die nächste Nachricht in dieses Ticket – nicht in ein neues und nicht zum FAQ-Bot.
+        $replyTo = WhatsAppMapping::findPendingAgentReply($phone, $this->getAgentReplyWindowDays());
+        if ($replyTo && $mapping && (int) $mapping['id'] !== (int) $replyTo['id']) {
+            $replyTo = null; // Kunde hat seitdem bewusst ein anderes Ticket aktiv geschaltet
+        }
+
         // 1. Medien-Nachricht prüfen
         if ($this->isMediaMessage($type)) {
             if (!empty($data['media']['data'])) {
                 // Media-Daten vorhanden → normal als Nachricht mit Anhang verarbeiten
                 $data['name'] = $name;
+                if ($replyTo && ($result = $this->continueAfterAgentReply($replyTo, $data, false))) {
+                    return $result;
+                }
                 if ($mapping) {
                     return $this->addMessageToTicket($mapping, $data);
                 } elseif ($this->getFaqBot()) {
@@ -202,6 +212,14 @@ class WhatsAppWebhook
             return ['success' => false, 'error' => 'Empty message'];
         }
 
+        // 8a. Antwort auf eine Agent-Nachricht → in dieses Ticket (auch wenn es inzwischen geschlossen ist)
+        if ($replyTo) {
+            $result = $this->continueAfterAgentReply($replyTo, array_merge($data, ['name' => $name]), $this->isSignalWord($text));
+            if ($result) {
+                return $result;
+            }
+        }
+
         // 8b. FAQ-Bot: Ohne offenes Ticket beantwortet zuerst der Assistent die Frage.
         //     Ein Ticket entsteht erst, wenn der Nutzer aussteigt (*0*, "hilft nicht" …).
         if (!$mapping && $this->getFaqBot()) {
@@ -232,6 +250,61 @@ class WhatsAppWebhook
             // Neues Ticket erstellen
             return $this->createTicket($data);
         }
+    }
+
+    /**
+     * Zeitfenster (Tage) für "Antwort auf Agent-Nachricht"; nie gespeichert → Standard, 0 = aus
+     */
+    private function getAgentReplyWindowDays()
+    {
+        $v = $this->config->get('agent_reply_window_days');
+        if ($v === null || trim((string) $v) === '') {
+            return WhatsAppConstants::AGENT_REPLY_WINDOW_DAYS;
+        }
+        return max(0, (int) $v);
+    }
+
+    /**
+     * Nachricht des Kunden nach einer Agent-Antwort: ins Ticket des Agenten.
+     *
+     * - Ticket offen: Nachricht anfügen (auch "Danke"), Ticket wird das aktive.
+     * - Ticket inzwischen geschlossen:
+     *     - reines Signalwort ("Danke", "Ok" …): nur protokollieren, Ticket bleibt zu, keine Antwort
+     *     - sonst: Ticket wieder öffnen (wie bei einer E-Mail-Antwort) und Nachricht anfügen,
+     *       sofern Status/Abteilung/Thema das Wiederöffnen erlauben
+     *
+     * @return array|null Ergebnis, oder null = normal weiterverarbeiten (Ticket fehlt/nicht wieder zu öffnen)
+     */
+    private function continueAfterAgentReply($replyTo, $data, $isSignalWord)
+    {
+        $ticket = Ticket::lookup($replyTo['ticket_id']);
+        if (!$ticket) {
+            return null;
+        }
+
+        if ($ticket->isClosed()) {
+            if ($isSignalWord) {
+                WhatsAppMapping::logMessage($replyTo['id'], [
+                    'message_id' => $data['messageId'] ?? null,
+                    'direction' => 'in',
+                    'content' => $data['text'] ?? '',
+                    'status' => 'ignored',
+                ]);
+                return [
+                    'success' => true,
+                    'action' => 'signal_word_after_agent_reply',
+                    'ticket_number' => $replyTo['ticket_number'],
+                    'message' => 'Signal word after agent reply on closed ticket - logged only',
+                ];
+            }
+            if (!$ticket->isReopenable()) {
+                return null;
+            }
+        }
+
+        $mappingId = WhatsAppMapping::switchActiveTicket($data['phone'], $ticket->getId(), $ticket->getNumber(), $replyTo['contact_name'] ?? '');
+        $mapping = array_merge($replyTo, ['id' => $mappingId, 'status' => WhatsAppConstants::STATUS_OPEN]);
+        return $this->addMessageToTicket($mapping, $data, true);
     }
 
     /**
@@ -706,10 +779,15 @@ class WhatsAppWebhook
         $signalWordsList = $this->config->get('signal_words_list') ?: '';
         $signalWords = array_filter(array_map('trim', explode("\n", $signalWordsList)));
 
-        $lowerText = strtolower($text);
+        // Vergleich ohne Groß/Klein, Satzzeichen und Emojis: "Danke!", "vielen Dank 👍", "OK." zählen mit
+        $norm = function ($s) {
+            $s = preg_replace('/[^\p{L}\p{N}]+/u', ' ', (string) $s);
+            return trim(mb_strtolower(preg_replace('/\s+/u', ' ', (string) $s), 'UTF-8'));
+        };
+        $lowerText = $norm($text);
 
         foreach ($signalWords as $word) {
-            if (strtolower($word) === $lowerText) {
+            if ($lowerText !== '' && $norm($word) === $lowerText) {
                 return true;
             }
         }
@@ -1475,7 +1553,7 @@ class WhatsAppWebhook
      * @param array $data Nachrichtendaten
      * @return array Response mit action 'updated' oder 'created'
      */
-    private function addMessageToTicket($mapping, $data)
+    private function addMessageToTicket($mapping, $data, $allowReopen = false)
     {
         $text = $data['text'];
         $ticketId = $mapping['ticket_id'];
@@ -1488,8 +1566,8 @@ class WhatsAppWebhook
             return $this->createTicket($data);
         }
 
-        // Prüfen ob Ticket geschlossen ist
-        if ($ticket->isClosed()) {
+        // Prüfen ob Ticket geschlossen ist (Ausnahme: Antwort auf eine Agent-Nachricht – postMessage öffnet es wieder)
+        if ($ticket->isClosed() && !($allowReopen && $ticket->isReopenable())) {
             // Ticket ist geschlossen, neues erstellen
             WhatsAppMapping::updateStatus($mapping['id'], 'closed');
             return $this->createTicket($data);
