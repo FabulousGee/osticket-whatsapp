@@ -142,6 +142,16 @@ class WhatsAppPluginConfig extends PluginConfig
                 'default' => true,
             ]),
 
+            'agent_reply_window_days' => new TextboxField([
+                'label' => 'Antwort auf Agent-Nachricht (Tage)',
+                'hint' => 'So lange nach einer per WhatsApp zugestellten Agent-Antwort landet die nächste Nachricht des Kunden in diesem Ticket – auch wenn es inzwischen geschlossen wurde (es wird dann wieder geöffnet; ein reines "Danke" öffnet es nicht). 0 = aus.',
+                'default' => '7',
+                'configuration' => [
+                    'size' => 5,
+                    'length' => 3,
+                ],
+            ]),
+
             'signature' => new TextboxField([
                 'label' => 'Signatur',
                 'hint' => 'Signatur am Ende von Agent-Antworten. Verwendbar als {signature} in allen Vorlagen.',

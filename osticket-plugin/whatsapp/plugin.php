@@ -7,14 +7,14 @@
  * - Agent replies are sent back via WhatsApp
  *
  * @package    osTicket-WhatsApp
- * @version    1.3.0
+ * @version    1.3.1
  * @author     Community
  * @license    MIT
  */
 
 return [
     'id'          => 'osticket:whatsapp',
-    'version'     => '1.3.0',
+    'version'     => '1.3.1',
     'name'        => 'WhatsApp Integration',
     'author'      => 'Community',
     'description' => 'Enables WhatsApp messaging integration with osTicket. '

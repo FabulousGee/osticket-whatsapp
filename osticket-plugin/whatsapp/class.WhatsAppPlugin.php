@@ -143,13 +143,21 @@ class WhatsAppPlugin extends Plugin
         $result = $api->sendMessage($mapping['phone'], $message);
 
         if ($result['success']) {
-            // Ausgehende Nachricht protokollieren
+            // Ausgehende Nachricht protokollieren. Status 'agent' markiert die Antwort eines Mitarbeiters:
+            // Die nächste Nachricht des Kunden gehört in dieses Ticket (siehe WhatsAppMapping::findPendingAgentReply).
             WhatsAppMapping::logMessage($mapping['id'], [
                 'message_id' => $result['messageId'] ?? null,
                 'direction' => 'out',
                 'content' => $message,
-                'status' => 'sent',
+                'status' => WhatsAppConstants::MSG_STATUS_AGENT_REPLY,
             ]);
+
+            // Dieses Ticket zum aktiven machen (z. B. nach NEU oder Ticket-Wechsel des Kunden), damit die
+            // Rückfrage/das Danke des Kunden hier landet und kein neues Ticket entsteht.
+            $active = WhatsAppMapping::findOpenByPhone($mapping['phone']);
+            if (!$active || (int) $active['ticket_id'] !== (int) $ticket->getId()) {
+                WhatsAppMapping::switchActiveTicket($mapping['phone'], $ticket->getId(), $ticket->getNumber(), $mapping['contact_name'] ?? '');
+            }
         } else {
             error_log('WhatsApp Plugin: Failed to send reply - ' . ($result['error'] ?? 'Unknown error'));
         }

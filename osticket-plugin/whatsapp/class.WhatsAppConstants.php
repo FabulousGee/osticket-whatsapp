@@ -21,6 +21,12 @@ class WhatsAppConstants
     // Nachrichten erzeugen ein neues Ticket statt diesem zugeordnet zu werden.
     const STATUS_UNLINKED = 'unlinked';
 
+    /** Nachrichten-Status (whatsapp_messages.status) einer per WhatsApp zugestellten Agent-Antwort */
+    const MSG_STATUS_AGENT_REPLY = 'agent';
+
+    /** Standard: so viele Tage nach einer Agent-Antwort gehört die nächste Kundennachricht noch in dieses Ticket */
+    const AGENT_REPLY_WINDOW_DAYS = 7;
+
     // ==========================================
     // MESSAGE TYPES
     // ==========================================

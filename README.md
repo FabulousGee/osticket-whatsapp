@@ -2,7 +2,7 @@
 
 Bidirektionale WhatsApp-Integration fuer osTicket. Ermoeglicht es Kunden, Tickets via WhatsApp zu erstellen und Antworten direkt auf WhatsApp zu erhalten. Ein optionaler **FAQ-Bot** beantwortet haeufige Fragen vorab aus der osTicket-Wissensdatenbank.
 
-**Aktuelle Version: 1.3.0** – angepasst an osTicket 1.18.5 und PHP 8.5 (Schnittstellen gegen den Quelltext von 1.18.5 geprueft) (Aenderungen: [CHANGELOG.md](CHANGELOG.md))
+**Aktuelle Version: 1.3.1** – angepasst an osTicket 1.18.5 und PHP 8.5 (Schnittstellen gegen den Quelltext von 1.18.5 geprueft) (Aenderungen: [CHANGELOG.md](CHANGELOG.md))
 
 ## Inhaltsverzeichnis
 
@@ -36,6 +36,7 @@ Bidirektionale WhatsApp-Integration fuer osTicket. Ermoeglicht es Kunden, Ticket
 - Ungueltige Steuerwort-Formate werden erkannt und gemeldet
 - Medien (Bild, Dokument, Audio, Video, Kontakt) werden als Anhang ans Ticket angefuegt
 - Kunden koennen Status und letzte Nachrichten eines Tickets abrufen (`ANZEIGEN`)
+- Nach einer Agent-Antwort landet die naechste Kundennachricht in diesem Ticket (Rueckfrage oeffnet ein geschlossenes Ticket wieder, "Danke" nicht)
 - Optionaler FAQ-Bot: beantwortet Fragen ohne offenes Ticket aus der Wissensdatenbank, uebergibt bei Bedarf mit Verlauf an einen Mitarbeiter
 - User-Zuordnung via Telefonnummer (bestehende Kunden werden erkannt)
 
@@ -257,6 +258,7 @@ WhatsApp connected successfully
 |-------------|--------------|----------|
 | **Bei Agent-Antwort benachrichtigen** | Agent-Antworten an WhatsApp senden | Aktiviert |
 | **Bei Ticket-Schliessung benachrichtigen** | Kunde bei Schliessung informieren | Aktiviert |
+| **Antwort auf Agent-Nachricht (Tage)** | So lange nach einer Agent-Antwort landet die naechste Kundennachricht in diesem Ticket (auch wenn es inzwischen geschlossen ist; "Danke" oeffnet es nicht). 0 = aus | `7` |
 | **Bei Nachricht-Hinzufuegung benachrichtigen** | Bestaetigung bei Nachricht zu Ticket | Aktiviert |
 | **Signatur** | Signatur am Ende von Agent-Antworten | `Ihr Support-Team` |
 | **Zeitstempel an Nachrichten anhaengen** | Datum/Uhrzeit (kursiv) unter jeder ausgehenden Nachricht | Aktiviert |
