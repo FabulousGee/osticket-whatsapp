@@ -1,6 +1,8 @@
 # osTicket WhatsApp Integration
 
-Bidirektionale WhatsApp-Integration fuer osTicket. Ermoeglicht es Kunden, Tickets via WhatsApp zu erstellen und Antworten direkt auf WhatsApp zu erhalten.
+Bidirektionale WhatsApp-Integration fuer osTicket. Ermoeglicht es Kunden, Tickets via WhatsApp zu erstellen und Antworten direkt auf WhatsApp zu erhalten. Ein optionaler **FAQ-Bot** beantwortet haeufige Fragen vorab aus der osTicket-Wissensdatenbank.
+
+**Aktuelle Version: 1.3.0** – angepasst an osTicket 1.18.5 und PHP 8.5 (Schnittstellen gegen den Quelltext von 1.18.5 geprueft) (Aenderungen: [CHANGELOG.md](CHANGELOG.md))
 
 ## Inhaltsverzeichnis
 
@@ -10,6 +12,7 @@ Bidirektionale WhatsApp-Integration fuer osTicket. Ermoeglicht es Kunden, Ticket
 - [Installation](#installation)
 - [Konfiguration](#konfiguration)
 - [Kunden-Befehle](#kunden-befehle)
+- [FAQ-Bot](#faq-bot)
 - [Nachrichten-Templates](#nachrichten-templates)
 - [API Endpunkte](#api-endpunkte)
 - [Datenbank](#datenbank)
@@ -31,7 +34,9 @@ Bidirektionale WhatsApp-Integration fuer osTicket. Ermoeglicht es Kunden, Ticket
 - Kunden koennen die Verknuepfung aufheben ohne zu schliessen
 - Signalwoerter (Danke, Ok, etc.) erstellen keine neuen Tickets
 - Ungueltige Steuerwort-Formate werden erkannt und gemeldet
-- Medien-Nachrichten werden mit Email-Upload-Link beantwortet
+- Medien (Bild, Dokument, Audio, Video, Kontakt) werden als Anhang ans Ticket angefuegt
+- Kunden koennen Status und letzte Nachrichten eines Tickets abrufen (`ANZEIGEN`)
+- Optionaler FAQ-Bot: beantwortet Fragen ohne offenes Ticket aus der Wissensdatenbank, uebergibt bei Bedarf mit Verlauf an einen Mitarbeiter
 - User-Zuordnung via Telefonnummer (bestehende Kunden werden erkannt)
 
 ### Ausgehende Kommunikation (osTicket → WhatsApp)
@@ -39,6 +44,7 @@ Bidirektionale WhatsApp-Integration fuer osTicket. Ermoeglicht es Kunden, Ticket
 - Benachrichtigung bei Ticket-Schliessung
 - Bestaetigung bei Ticket-Erstellung
 - Bestaetigung bei Nachricht zu bestehendem Ticket
+- Optionaler Zeitstempel unter ausgehenden Nachrichten (Anti-Spam), in osTickets Zeitzone
 
 ### Verwaltung
 - Telefon-zu-Ticket Mapping mit History
@@ -83,7 +89,13 @@ Die Integration besteht aus zwei Komponenten:
 | `class.WhatsAppUtils.php` | Zentrale Utility-Funktionen |
 | `class.WhatsAppConstants.php` | Konstanten und Enums |
 | `config.php` | Plugin-Konfigurationsformular |
-| `whatsapp-webhook.php` | Webhook-Einstiegspunkt |
+| `whatsapp-webhook.php` | Webhook-Einstiegspunkt (wird nach `api/` kopiert) |
+| `install.sql` | Tabellen und Migrationen |
+| `faqbot/FaqBot.php` | FAQ-Bot: Dialoglogik, Uebergabe an Mitarbeiter |
+| `faqbot/FaqMatcher.php` | Suche (BM25, deutscher Stemmer, Tippfehler-Toleranz) |
+| `faqbot/KbSource.php` | FAQ aus der osTicket-Datenbank, HTML → WhatsApp-Format |
+| `faqbot/config.defaults.php` | Standardwerte des Bots (Texte, Schwellen, Synonyme) |
+| `faqbot/test-cli.php` | Bot in der Konsole testen |
 
 ### Komponenten des Services
 
@@ -106,7 +118,7 @@ Die Integration besteht aus zwei Komponenten:
 |------------|---------------|-----------|
 | Node.js | 18.x | 20.x LTS |
 | PHP | 7.4 | 8.1+ |
-| osTicket | 1.17 | 1.18.5 (geprüft; Plugin-Instanzen ab 1.17) |
+| osTicket | 1.17 (Plugin-Instanzen) | 1.18.5 |
 | MySQL/MariaDB | 5.7 / 10.3 | 8.0 / 10.6 |
 
 ### WhatsApp
@@ -160,7 +172,7 @@ LOG_LEVEL=info
 ### Schritt 3: osTicket Plugin installieren
 
 ```bash
-# Plugin-Ordner kopieren
+# Plugin-Ordner kopieren (enthaelt auch den FAQ-Bot unter faqbot/)
 cp -r osticket-plugin/whatsapp /pfad/zu/osticket/include/plugins/
 
 # Webhook-Endpunkt kopieren
@@ -183,6 +195,7 @@ cp osticket-plugin/whatsapp/whatsapp-webhook.php /pfad/zu/osticket/api/whatsapp-
 1. Gehe zu **Admin Panel > Manage > Plugins**
 2. Klicke auf **WhatsApp Integration**
 3. Konfiguriere die Einstellungen (siehe Abschnitt "Konfiguration")
+4. Optional: im Abschnitt **FAQ-Bot** den Haken **FAQ-Bot aktiv** setzen (siehe [FAQ-Bot](#faq-bot))
 
 ### Schritt 6: WhatsApp Service starten
 
@@ -246,6 +259,19 @@ WhatsApp connected successfully
 | **Bei Ticket-Schliessung benachrichtigen** | Kunde bei Schliessung informieren | Aktiviert |
 | **Bei Nachricht-Hinzufuegung benachrichtigen** | Bestaetigung bei Nachricht zu Ticket | Aktiviert |
 | **Signatur** | Signatur am Ende von Agent-Antworten | `Ihr Support-Team` |
+| **Zeitstempel an Nachrichten anhaengen** | Datum/Uhrzeit (kursiv) unter jeder ausgehenden Nachricht | Aktiviert |
+| **Zeitstempel-Format** | PHP `date()`-Format | `d.m.Y H:i` |
+
+### FAQ-Bot-Einstellungen
+
+| Einstellung | Beschreibung | Standard |
+|-------------|--------------|----------|
+| **FAQ-Bot aktiv** | Bot beantwortet Nachrichten ohne offenes Ticket zuerst | Aus |
+| **Link zum FAQ-Artikel** | Link unter jeder Antwort, `%d` = FAQ-ID | – |
+| **Ticket nach Fehltreffern** | Nach so vielen Fragen ohne Treffer automatisch ein Ticket (0 = nie) | `0` |
+| **Synonyme** | Je Zeile `Wort des Nutzers = Wort in den FAQ`, ergaenzt die Standardliste | – |
+
+Texte und Trefferschwellen: `faqbot/config.local.php` (gleicher Aufbau wie `faqbot/config.defaults.php`, nur die geaenderten Schluessel; bleibt bei Updates erhalten).
 
 ---
 
@@ -288,22 +314,39 @@ Die Liste der Signalwoerter ist in der Plugin-Konfiguration anpassbar.
 Wenn ein Steuerwort am Anfang einer Nachricht erkannt wird, aber das Format ungueltig ist (z.B. `WECHSEL 'FFK-123` statt `Ticket-Wechsel #FFK-123`), wird eine Fehlermeldung gesendet und **kein neues Ticket erstellt**.
 
 ### Ticket anzeigen
-
-`ANZEIGEN` bzw. `ANZEIGEN #123456` zeigt Status und die letzten 5 Nachrichten des Tickets (ohne interne Notizen).
-
-### Neues Ticket ohne Schliessen
-
-`NEU` loest die Zuordnung zum offenen Ticket (Status `unlinked`). Das Ticket bleibt offen, die naechste Nachricht erstellt ein neues Ticket.
+```
+ANZEIGEN
+ANZEIGEN #123456
+```
+Zeigt Status und die letzten 5 Nachrichten des Tickets (ohne interne Notizen).
 
 ### Medien-Nachrichten
 
 Bilder, Dokumente, Audio, Video und Kontakte werden als Anhang an das Ticket angefuegt.
 
-### FAQ-Bot (optional)
+---
 
-Der Bot ist Teil des Plugins (`faqbot/`) und wird in den Plugin-Einstellungen mit **FAQ-Bot aktiv** eingeschaltet.
-Er beantwortet Fragen ohne offenes Ticket zuerst aus der Knowledge-Base; erst wenn er nicht helfen kann, wird ein
-Ticket mit dem Verlauf angelegt. Details: [`osticket-plugin/whatsapp/faqbot/README.md`](osticket-plugin/whatsapp/faqbot/README.md)
+## FAQ-Bot
+
+Optional (Plugin-Einstellung **FAQ-Bot aktiv**). Schreibt ein Kunde **ohne offenes Ticket**, sucht der Bot zuerst in den
+**oeffentlichen** FAQ der osTicket-Wissensdatenbank und sendet die hinterlegte Antwort woertlich – ohne KI, ohne externe
+Dienste, in reinem PHP. Interne FAQ und (osTicket.com.de PLUS) auf Organisationen eingeschraenkte FAQ gibt er nie heraus.
+
+| Situation | Verhalten |
+|-----------|-----------|
+| Sicherer Treffer | Antwort direkt, mit Hinweis „*0* fuer einen Mitarbeiter“ |
+| Unsicherer Treffer | bis zu 3 Vorschlaege mit Nummern |
+| Kein Treffer | Hinweis auf `themen` oder `0`; Frage wird ohne Telefonnummer protokolliert |
+| `themen` | Kategorien, danach Fragen der Kategorie zur Auswahl |
+| `0`, „hilft nicht“, Datei gesendet | Ticket mit dem kompletten Gespraechsverlauf, Bestaetigung mit Ticketnummer |
+
+Steuerwoerter (`OFFEN`, `ANZEIGEN`, …) haben Vorrang vor dem Bot. Bei offenem Ticket gehen Nachrichten wie bisher direkt ans Ticket.
+
+- Arbeitsverzeichnis (Cache, Sitzungen, Protokoll): `<osTicket>/../faqbot-data`, also ausserhalb des Web-Verzeichnisses; PHP braucht dort Schreibrechte.
+- Schluessel fuer die Sitzungsdateien: aus osTickets `SECRET_SALT` abgeleitet.
+- Testen ohne WhatsApp: `php faqbot/test-cli.php --json "Wie aendere ich mein Passwort?"` (mit `faqbot/sample-faq.json`).
+
+Details, Umstieg von der frueheren getrennten Installation (`include/faq-bot/`): [faqbot/README.md](osticket-plugin/whatsapp/faqbot/README.md)
 
 ---
 
@@ -507,8 +550,14 @@ pm2 restart whatsapp-osticket
 ### Plugin aktualisieren
 
 ```bash
+# eigene Bot-Werte sichern (falls vorhanden)
+cp /pfad/zu/osticket/include/plugins/whatsapp/faqbot/config.local.php /tmp/
 cp -r osticket-plugin/whatsapp/* /pfad/zu/osticket/include/plugins/whatsapp/
+cp osticket-plugin/whatsapp/whatsapp-webhook.php /pfad/zu/osticket/api/whatsapp-webhook.php
+cp /tmp/config.local.php /pfad/zu/osticket/include/plugins/whatsapp/faqbot/
 ```
+
+Beim Update von einer Version vor 1.2.1: die Migration am Ende von `install.sql` (Status `unlinked`) einmalig ausfuehren.
 
 ---
 
@@ -589,37 +638,7 @@ chmod 700 whatsapp-service/auth_info
 
 ## Changelog
 
-### Version 1.2.0
-- **Code-Qualitaet:** Umfassendes Refactoring fuer bessere Wartbarkeit
-- **Signatur-Feld:** Neue konfigurierbare Signatur (`{signature}` Variable)
-- **Zentrale Utilities:** Neue `WhatsAppUtils` Klasse fuer gemeinsam genutzte Funktionen
-- **Konstanten:** Neue `WhatsAppConstants` Klasse (PHP) und `constants.js` (Node.js)
-- **Security Fixes:**
-  - SQL Injection Prevention in User-ID-Listen
-  - API Key jetzt obligatorisch fuer `/send-secure` (blockiert wenn nicht konfiguriert)
-- **Webhook Retry:** Automatische Wiederholungsversuche bei Webhook-Fehlern (bis zu 3x)
-- **Validation Middleware:** Zentrale Input-Validierung fuer alle API-Endpoints
-- **Vereinfachte Config:** Sektionen "Kunden-Befehle", "Medien-Einstellungen" und "Erweiterte Templates" zusammengefasst
-- **Code-Duplikation entfernt:** `replaceVariables()` und `htmlToWhatsAppText()` jetzt zentral
-
-### Version 1.1.0
-- **Signalwoerter:** Konfigurierbares Signal-Woerter-System (ersetzt hardcodierte Liste)
-- **Signalwoerter schliessen nicht:** "Danke", "Erledigt" etc. schliessen das Ticket nicht mehr, sondern werden ignoriert
-- **Steuerwort-Validierung:** Ungueltige Formate (z.B. `WECHSEL 'FFK-123`) werden erkannt und gemeldet
-- **Nachricht-Bestaetigung:** Optionale Bestaetigung wenn Kunde Nachricht zu bestehendem Ticket sendet
-- **Alle Variablen verfuegbar:** Alle Template-Variablen in allen Templates verwendbar
-- **Konfigurierbares Agent-Format:** Agent-Antwort-Format jetzt konfigurierbar
-- **Neue Templates:** Steuerwort-Fehler, Ticket nicht gefunden, bereits geschlossen, Schliessen fehlgeschlagen
-- **Entfernt:** Redundante "Plugin aktiviert" Checkbox (osTicket verwaltet dies selbst)
-
-### Version 1.0.0
-- Initiale Version
-- Bidirektionale Kommunikation
-- Ticket-Erstellung und -Aktualisierung
-- Kunden-Befehle (Schliessen, Wechseln)
-- Medien-Handling mit Email-Upload
-- Agent-Antworten per WhatsApp
-- Mapping-Verwaltung und Cleanup
+Siehe [CHANGELOG.md](CHANGELOG.md).
 
 ---
 

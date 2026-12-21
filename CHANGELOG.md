@@ -18,7 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - osTicket 1.18: `TicketStatus::isCloseable()` existiert nicht – Statusprüfung über `getState()`.
 - Geprüft gegen osTicket 1.18.5 (genutzte Schnittstellen, PHP 8.2+ ohne dynamische Eigenschaften, PHP 8.5).
 
-## [1.2.0] - 2026-12-21
+## [1.2.1] - 2026-12-21
+
+Abgleich mit dem produktiven Stand (bis dahin nur auf dem Server weiterentwickelt).
 
 ### Added
 - **FAQ-Bot** (damals `osticket-plugin/faq-bot/`): beantwortet WhatsApp-Fragen mit der wörtlich hinterlegten Antwort aus der
@@ -36,6 +38,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Steuerwörter nur noch als ganzes Wort in kurzen Nachrichten (max. 3 Wörter).
 
 ### Upgrade
-- Bestehende Installationen: Migration für den Status `unlinked` am Ende von `install.sql` einmalig ausführen.
+- Bestehende Installationen vor 1.2.1: Migration für den Status `unlinked` am Ende von `install.sql` einmalig ausführen.
+
+## [1.2.0]
+- **Code-Qualitaet:** Umfassendes Refactoring fuer bessere Wartbarkeit
+- **Signatur-Feld:** Neue konfigurierbare Signatur (`{signature}` Variable)
+- **Zentrale Utilities:** Neue `WhatsAppUtils` Klasse fuer gemeinsam genutzte Funktionen
+- **Konstanten:** Neue `WhatsAppConstants` Klasse (PHP) und `constants.js` (Node.js)
+- **Security Fixes:**
+  - SQL Injection Prevention in User-ID-Listen
+  - API Key jetzt obligatorisch fuer `/send-secure` (blockiert wenn nicht konfiguriert)
+- **Webhook Retry:** Automatische Wiederholungsversuche bei Webhook-Fehlern (bis zu 3x)
+- **Validation Middleware:** Zentrale Input-Validierung fuer alle API-Endpoints
+- **Vereinfachte Config:** Sektionen "Kunden-Befehle", "Medien-Einstellungen" und "Erweiterte Templates" zusammengefasst
+- **Code-Duplikation entfernt:** `replaceVariables()` und `htmlToWhatsAppText()` jetzt zentral
+
+## [1.1.0]
+- **Signalwoerter:** Konfigurierbares Signal-Woerter-System (ersetzt hardcodierte Liste)
+- **Signalwoerter schliessen nicht:** "Danke", "Erledigt" etc. schliessen das Ticket nicht mehr, sondern werden ignoriert
+- **Steuerwort-Validierung:** Ungueltige Formate (z.B. `WECHSEL 'FFK-123`) werden erkannt und gemeldet
+- **Nachricht-Bestaetigung:** Optionale Bestaetigung wenn Kunde Nachricht zu bestehendem Ticket sendet
+- **Alle Variablen verfuegbar:** Alle Template-Variablen in allen Templates verwendbar
+- **Konfigurierbares Agent-Format:** Agent-Antwort-Format jetzt konfigurierbar
+- **Neue Templates:** Steuerwort-Fehler, Ticket nicht gefunden, bereits geschlossen, Schliessen fehlgeschlagen
+- **Entfernt:** Redundante "Plugin aktiviert" Checkbox (osTicket verwaltet dies selbst)
 
 ## [1.0.0] - 2025-02-05
