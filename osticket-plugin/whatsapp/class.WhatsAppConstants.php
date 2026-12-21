@@ -17,6 +17,9 @@ class WhatsAppConstants
     const STATUS_OPEN = 'open';
     const STATUS_CLOSED = 'closed';
     const STATUS_INACTIVE = 'inactive';
+    // Mapping aufgehoben (NEU-Keyword): Ticket bleibt offen, aber neue
+    // Nachrichten erzeugen ein neues Ticket statt diesem zugeordnet zu werden.
+    const STATUS_UNLINKED = 'unlinked';
 
     // ==========================================
     // MESSAGE TYPES
@@ -30,13 +33,23 @@ class WhatsAppConstants
     const MSG_TYPE_CONTACT = 'contact';
     const MSG_TYPE_LOCATION = 'location';
 
-    // Media-Types die nicht direkt verarbeitet werden können
+    // Media-Types die besondere Behandlung erfordern
     const MEDIA_TYPES = [
         self::MSG_TYPE_IMAGE,
         self::MSG_TYPE_DOCUMENT,
         self::MSG_TYPE_AUDIO,
         self::MSG_TYPE_VIDEO,
         self::MSG_TYPE_STICKER,
+        self::MSG_TYPE_CONTACT,
+    ];
+
+    // Media-Types die als Anhang ans Ticket angefügt werden können
+    const ATTACHABLE_MEDIA_TYPES = [
+        self::MSG_TYPE_IMAGE,
+        self::MSG_TYPE_DOCUMENT,
+        self::MSG_TYPE_AUDIO,
+        self::MSG_TYPE_VIDEO,
+        self::MSG_TYPE_CONTACT,
     ];
 
     // ==========================================
@@ -55,6 +68,7 @@ class WhatsAppConstants
     const MAX_MESSAGE_LENGTH = 4096;
     const MIN_PHONE_LENGTH = 10;
     const MAX_PHONE_LENGTH = 15;
+    const GERMAN_COUNTRY_CODE = '49';
     const MIN_TICKET_NUMBER_LENGTH = 1;
     const MAX_TICKET_NUMBER_LENGTH = 20;
 

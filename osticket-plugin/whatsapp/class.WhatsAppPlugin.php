@@ -139,7 +139,7 @@ class WhatsAppPlugin extends Plugin
         $message = $this->formatReplyMessage($body, $ticket, $entry);
 
         // Via WhatsApp senden
-        $api = new WhatsAppApi($config->get('service_url'), $config->get('api_key'));
+        $api = WhatsAppApi::fromConfig($config);
         $result = $api->sendMessage($mapping['phone'], $message);
 
         if ($result['success']) {
@@ -152,6 +152,75 @@ class WhatsAppPlugin extends Plugin
             ]);
         } else {
             error_log('WhatsApp Plugin: Failed to send reply - ' . ($result['error'] ?? 'Unknown error'));
+        }
+
+        // Anhänge senden (Bilder, Dokumente, etc.)
+        $this->sendAttachments($entry, $api, $mapping);
+    }
+
+    /**
+     * Sendet Anhänge eines Thread-Eintrags via WhatsApp
+     *
+     * Iteriert über alle nicht-inline Anhänge und sendet sie
+     * als separate Medien-Nachrichten.
+     *
+     * @param ThreadEntry $entry Der Thread-Eintrag mit Anhängen
+     * @param WhatsAppApi $api API-Client Instanz
+     * @param array $mapping WhatsApp-Mapping
+     * @return void
+     */
+    private function sendAttachments($entry, $api, $mapping)
+    {
+        if (!method_exists($entry, 'getAttachments')) {
+            return;
+        }
+
+        $attachments = $entry->getAttachments();
+        if (!$attachments) {
+            return;
+        }
+
+        foreach ($attachments as $attachment) {
+            // Inline-Bilder überspringen (sind im HTML-Body eingebettet)
+            if ($attachment->inline) {
+                continue;
+            }
+
+            $file = $attachment->file;
+            if (!$file) {
+                continue;
+            }
+
+            try {
+                $fileData = $file->getData();
+                if (empty($fileData)) {
+                    continue;
+                }
+
+                $fileName = method_exists($attachment, 'getFilename')
+                    ? $attachment->getFilename()
+                    : ($attachment->name ?: $file->getName());
+
+                $result = $api->sendMedia(
+                    $mapping['phone'],
+                    $fileData,
+                    $file->getMimeType(),
+                    $fileName
+                );
+
+                if ($result['success']) {
+                    WhatsAppMapping::logMessage($mapping['id'], [
+                        'message_id' => $result['messageId'] ?? null,
+                        'direction' => 'out',
+                        'content' => '[Anhang: ' . $fileName . ']',
+                        'status' => 'sent',
+                    ]);
+                } else {
+                    error_log('WhatsApp Plugin: Failed to send attachment ' . $fileName . ' - ' . ($result['error'] ?? 'Unknown error'));
+                }
+            } catch (Exception $e) {
+                error_log('WhatsApp Plugin: Exception sending attachment - ' . $e->getMessage());
+            }
         }
     }
 
@@ -189,7 +258,7 @@ class WhatsAppPlugin extends Plugin
             'ticket_subject' => $ticket->getSubject(),
         ]);
 
-        $api = new WhatsAppApi($config->get('service_url'), $config->get('api_key'));
+        $api = WhatsAppApi::fromConfig($config);
         $api->sendMessage($mapping['phone'], $message);
     }
 
@@ -280,7 +349,7 @@ class WhatsAppPlugin extends Plugin
                     'ticket_subject' => 'WhatsApp Anfrage',
                 ]);
 
-                $api = new WhatsAppApi($config->get('service_url'), $config->get('api_key'));
+                $api = WhatsAppApi::fromConfig($config);
                 $api->sendMessage($mapping['phone'], $message);
             }
 
@@ -394,7 +463,7 @@ class WhatsAppPlugin extends Plugin
             `ticket_id` INT UNSIGNED NOT NULL,
             `ticket_number` VARCHAR(20) NOT NULL,
             `user_id` INT UNSIGNED DEFAULT NULL,
-            `status` ENUM('open', 'closed', 'inactive') DEFAULT 'open',
+            `status` ENUM('open', 'closed', 'inactive', 'unlinked') DEFAULT 'open',
             `created` DATETIME NOT NULL,
             `updated` DATETIME NOT NULL,
             INDEX `idx_phone_status` (`phone`, `status`),

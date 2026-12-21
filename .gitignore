@@ -36,3 +36,8 @@ temp/
 # Test coverage
 coverage/
 .nyc_output/
+
+# faq-bot: echte Konfiguration und Laufzeitdaten
+osticket-plugin/faq-bot/config.php
+osticket-plugin/faq-bot/data/
+faqbot-data/

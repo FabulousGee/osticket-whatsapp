@@ -135,6 +135,93 @@ class WhatsAppUtils
     }
 
     /**
+     * Liefert die plausiblen Schreibweisen einer Telefonnummer
+     *
+     * Erzeugt aus einer Nummer die normalisierte E.164-Form (nur Ziffern) und
+     * – bei deutschen Nummern – zusätzlich die nationalen Schreibweisen
+     * (mit/ohne führende 0). So matchen wir Bestands-User, deren Nummer
+     * national gespeichert ist, ohne auf unsichere Substring-Vergleiche
+     * (`LIKE %…%`) zurückzufallen, die fremde Kunden treffen können.
+     *
+     * @param string $phone Telefonnummer in beliebigem Format
+     * @return array Liste eindeutiger Ziffern-Varianten (kann leer sein)
+     */
+    public static function phoneMatchVariants($phone)
+    {
+        $normalized = self::normalizePhone($phone);
+
+        if ($normalized === '') {
+            return [];
+        }
+
+        $variants = [$normalized];
+
+        // Deutsche Nummer: nationale Schreibweisen ergänzen
+        $cc = WhatsAppConstants::GERMAN_COUNTRY_CODE;
+        if (strpos($normalized, $cc) === 0 && strlen($normalized) > strlen($cc)) {
+            $national = substr($normalized, strlen($cc));
+            $variants[] = $national;        // z.B. 15112345678
+            $variants[] = '0' . $national;  // z.B. 015112345678
+        }
+
+        return array_values(array_unique(array_filter($variants, 'strlen')));
+    }
+
+    /**
+     * Baut eine SQL-Bedingung für einen exakten Telefonnummer-Vergleich
+     *
+     * Entfernt im Spaltenwert die üblichen Trennzeichen und vergleicht ihn
+     * per `IN (...)` exakt gegen die Varianten der gesuchten Nummer.
+     * Ersetzt das frühere `LIKE '%digits%'`, das per Sub-String fremde
+     * Kunden treffen konnte.
+     *
+     * @param string $columnExpr Spalten-Ausdruck (z.B. 'c.phone') – KEIN User-Input
+     * @param string $phone Gesuchte Telefonnummer
+     * @return string SQL-Boolean-Ausdruck ('0' wenn keine Varianten existieren)
+     */
+    public static function phoneMatchSql($columnExpr, $phone)
+    {
+        $variants = self::phoneMatchVariants($phone);
+
+        if (empty($variants)) {
+            return '0'; // matcht nie
+        }
+
+        // Trennzeichen aus dem gespeicherten Wert entfernen (MySQL 5.7-kompatibel,
+        // daher verschachteltes REPLACE statt REGEXP_REPLACE).
+        $stripped = $columnExpr;
+        foreach (['+', ' ', '-', '(', ')', '.', '/'] as $ch) {
+            $stripped = "REPLACE({$stripped}, '" . $ch . "', '')";
+        }
+
+        $inList = implode(', ', array_map('db_input', $variants));
+
+        return "{$stripped} IN ({$inList})";
+    }
+
+    /**
+     * Prüft, ob zwei Telefonnummern dieselbe Nummer bezeichnen
+     *
+     * Vergleicht die Varianten-Mengen beider Nummern – robust gegen
+     * E.164- vs. nationale Schreibweise, aber ohne Substring-Treffer.
+     *
+     * @param string $a Erste Telefonnummer
+     * @param string $b Zweite Telefonnummer
+     * @return bool True bei exakter Übereinstimmung
+     */
+    public static function phonesMatch($a, $b)
+    {
+        $va = self::phoneMatchVariants($a);
+        $vb = self::phoneMatchVariants($b);
+
+        if (empty($va) || empty($vb)) {
+            return false;
+        }
+
+        return !empty(array_intersect($va, $vb));
+    }
+
+    /**
      * Formatiert eine Telefonnummer für die Anzeige
      *
      * @param string $phone Telefonnummer (bereinigt)

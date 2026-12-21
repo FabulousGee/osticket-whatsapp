@@ -155,9 +155,10 @@ class WhatsAppMapping
      * - 'open': Aktives Mapping, Nachrichten werden diesem Ticket zugeordnet
      * - 'closed': Ticket wurde geschlossen
      * - 'inactive': Mapping pausiert (z.B. nach Ticket-Wechsel)
+     * - 'unlinked': Bindung aufgehoben (NEU-Keyword), Ticket bleibt offen
      *
      * @param int $id Mapping-ID
-     * @param string $status Neuer Status ('open', 'closed', 'inactive')
+     * @param string $status Neuer Status ('open', 'closed', 'inactive', 'unlinked')
      * @return bool True bei Erfolg
      */
     public static function updateStatus($id, $status)
@@ -361,10 +362,10 @@ class WhatsAppMapping
         $now = date('Y-m-d H:i:s');
         $stats = ['checked' => 0, 'cleaned' => 0, 'errors' => 0];
 
-        // Alle offenen/inaktiven Mappings finden
+        // Alle offenen/inaktiven/aufgehobenen Mappings finden
         $sql = "SELECT m.id, m.ticket_id, m.ticket_number
                 FROM `{$prefix}whatsapp_mapping` m
-                WHERE m.status IN ('open', 'inactive')";
+                WHERE m.status IN ('open', 'inactive', 'unlinked')";
 
         $result = db_query($sql);
 

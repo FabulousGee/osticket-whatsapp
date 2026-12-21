@@ -33,6 +33,22 @@ class WhatsAppApi
     private $timeout = 10;
 
     /**
+     * Wenn true, wird an jede ausgehende Textnachricht ein Zeitstempel
+     * angehaengt. Reduziert die Nachrichten-Aehnlichkeit und damit das
+     * Risiko, von WhatsApps Anti-Spam-Heuristik aufgegriffen zu werden.
+     *
+     * @var bool
+     */
+    private $appendTimestamp = true;
+
+    /**
+     * Format des angehaengten Zeitstempels (siehe DateTime::format()).
+     *
+     * @var string
+     */
+    private $timestampFormat = 'd.m.Y H:i';
+
+    /**
      * Konstruktor
      *
      * Initialisiert den API-Client mit der Service-URL und
@@ -40,11 +56,79 @@ class WhatsAppApi
      *
      * @param string $baseUrl Service-URL (z.B. http://127.0.0.1:3000)
      * @param string|null $apiKey Optionaler API-Schlüssel für Authentifizierung
+     * @param array $options Optionale Einstellungen:
+     *   - appendTimestamp: bool (default true)
+     *   - timestampFormat: string (default 'd.m.Y H:i')
      */
-    public function __construct($baseUrl, $apiKey = null)
+    public function __construct($baseUrl, $apiKey = null, array $options = [])
     {
         $this->baseUrl = rtrim($baseUrl, '/');
         $this->apiKey = $apiKey;
+        if (array_key_exists('appendTimestamp', $options)) {
+            $this->appendTimestamp = (bool) $options['appendTimestamp'];
+        }
+        if (!empty($options['timestampFormat'])) {
+            $this->timestampFormat = $options['timestampFormat'];
+        }
+    }
+
+    /**
+     * Zeitzone des Helpdesks: osTicket-Einstellung "Standard-Zeitzone", sonst Europe/Berlin.
+     *
+     * @return DateTimeZone
+     */
+    public static function localTimezone()
+    {
+        global $cfg;
+        $zone = ($cfg && method_exists($cfg, 'getDefaultTimezone')) ? $cfg->getDefaultTimezone() : '';
+        try {
+            return new DateTimeZone($zone ?: 'Europe/Berlin');
+        } catch (Exception $e) {
+            return new DateTimeZone('Europe/Berlin');
+        }
+    }
+
+    /**
+     * Setzt zur Laufzeit, ob ein Zeitstempel angehaengt werden soll.
+     */
+    public function setAppendTimestamp($enabled, $format = null)
+    {
+        $this->appendTimestamp = (bool) $enabled;
+        if ($format) {
+            $this->timestampFormat = $format;
+        }
+    }
+
+    /**
+     * Factory: erzeugt eine API-Instanz auf Basis der Plugin-Config.
+     *
+     * Konsolidiert die "new WhatsAppApi(service_url, api_key, …)"-Stellen
+     * im Plugin, sodass Timestamp- und andere Optionen nur an einer Stelle
+     * konfiguriert werden.
+     *
+     * @param mixed $config Plugin-Config (muss ->get($key) unterstuetzen)
+     * @return self
+     */
+    public static function fromConfig($config)
+    {
+        $appendTs = $config->get('append_timestamp');
+        // Default true, wenn die Option nie gespeichert wurde (z.B. frische Installation)
+        if ($appendTs === null || $appendTs === '') {
+            $appendTs = true;
+        }
+        $format = $config->get('timestamp_format');
+        if (!$format) {
+            $format = 'd.m.Y H:i';
+        }
+
+        return new self(
+            $config->get('service_url'),
+            $config->get('api_key'),
+            [
+                'appendTimestamp' => (bool) $appendTs,
+                'timestampFormat' => $format,
+            ]
+        );
     }
 
     /**
@@ -70,14 +154,49 @@ class WhatsAppApi
      */
     public function sendMessage($phone, $message)
     {
-        $endpoint = $this->apiKey ? '/send-secure' : '/send';
+        $endpoint = '/send';
 
         // HTML zu Plain-Text konvertieren fuer WhatsApp
         $message = $this->formatForWhatsApp($message);
 
+        // Zeitstempel anhaengen (zwei Leerzeilen + kursiver Timestamp).
+        // Macht jede ausgehende Nachricht eindeutig - hilft gegen
+        // Anti-Spam-Heuristik und gibt dem Kunden eine zeitliche Referenz.
+        if ($this->appendTimestamp && $message !== '') {
+            // osTicket setzt die PHP-Zeitzone fest auf UTC (bootstrap.php) – date() wäre daher
+            // im Winter 1 h, im Sommer 2 h falsch. Deshalb ausdrücklich in der Zeitzone des
+            // Helpdesks formatieren; Sommer-/Winterzeit ergibt sich daraus automatisch.
+            $ts = (new DateTime('now', self::localTimezone()))->format($this->timestampFormat);
+            $message .= "\n\n_" . $ts . "_";
+        }
+
         return $this->request('POST', $endpoint, [
             'phone' => $phone,
             'message' => $message,
+        ]);
+    }
+
+    /**
+     * Sendet eine Mediendatei via WhatsApp
+     *
+     * Sendet eine Datei (Bild, Video, Audio, Dokument) an die
+     * angegebene Telefonnummer. Erfordert API-Key.
+     *
+     * @param string $phone Telefonnummer mit Ländercode
+     * @param string $fileData Binäre Dateidaten
+     * @param string $mimetype MIME-Type der Datei
+     * @param string $fileName Dateiname
+     * @param string $caption Optionale Bildunterschrift
+     * @return array Ergebnis-Array mit success und messageId
+     */
+    public function sendMedia($phone, $fileData, $mimetype, $fileName, $caption = '')
+    {
+        return $this->request('POST', '/send-media', [
+            'phone' => $phone,
+            'data' => base64_encode($fileData),
+            'mimetype' => $mimetype,
+            'fileName' => $fileName,
+            'caption' => $caption ?: null,
         ]);
     }
 
