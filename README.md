@@ -106,7 +106,7 @@ Die Integration besteht aus zwei Komponenten:
 |------------|---------------|-----------|
 | Node.js | 18.x | 20.x LTS |
 | PHP | 7.4 | 8.1+ |
-| osTicket | 1.15 | 1.18+ |
+| osTicket | 1.17 | 1.18.5 (geprüft; Plugin-Instanzen ab 1.17) |
 | MySQL/MariaDB | 5.7 / 10.3 | 8.0 / 10.6 |
 
 ### WhatsApp
@@ -301,10 +301,9 @@ Bilder, Dokumente, Audio, Video und Kontakte werden als Anhang an das Ticket ang
 
 ### FAQ-Bot (optional)
 
-Liegt `osticket-plugin/faq-bot/` unter `include/faq-bot/` im osTicket, beantwortet der Bot Fragen ohne offenes Ticket
-zuerst aus der Knowledge-Base. Erst wenn er nicht helfen kann, wird ein Ticket mit dem Verlauf angelegt.
-Installation und Einstellungen: [`osticket-plugin/faq-bot/README.md`](osticket-plugin/faq-bot/README.md)
-(`config.example.php` nach `config.php` kopieren, `session_salt` setzen).
+Der Bot ist Teil des Plugins (`faqbot/`) und wird in den Plugin-Einstellungen mit **FAQ-Bot aktiv** eingeschaltet.
+Er beantwortet Fragen ohne offenes Ticket zuerst aus der Knowledge-Base; erst wenn er nicht helfen kann, wird ein
+Ticket mit dem Verlauf angelegt. Details: [`osticket-plugin/whatsapp/faqbot/README.md`](osticket-plugin/whatsapp/faqbot/README.md)
 
 ---
 

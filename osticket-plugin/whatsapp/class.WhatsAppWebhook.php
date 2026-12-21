@@ -1084,13 +1084,6 @@ class WhatsAppWebhook
      * @param array $data Nachrichtendaten (phone, text, name, messageId)
      * @return array Response mit action 'created' und ticket_id/ticket_number
      */
-    /**
-     * Lädt den FAQ-Bot, falls installiert und in seiner config.php aktiviert.
-     *
-     * Erwartet den Bot unter include/faq-bot/ (oder FAQBOT_DIR in ost-config.php definieren).
-     *
-     * @return FaqBot|null
-     */
     private function getShowKeyword()
     {
         return $this->config->get('show_keyword') ?: 'ANZEIGEN';
@@ -1201,11 +1194,9 @@ class WhatsAppWebhook
     {
         $raw = (string) $body->getClean();
         if ($body->getType() === 'html') {
-            if (!class_exists('KbSource') && $this->getFaqBot() === null) {
-                $text = html_entity_decode(strip_tags(preg_replace('#<br\s*/?>|</p>#i', "\n", $raw)), ENT_QUOTES, 'UTF-8');
-            } else {
-                $text = KbSource::htmlToWhatsApp($raw);
-            }
+            // HTML -> WhatsApp-Formatierung (unabhängig davon, ob der FAQ-Bot aktiv ist)
+            require_once __DIR__ . '/faqbot/KbSource.php';
+            $text = KbSource::htmlToWhatsApp($raw);
         } else {
             $text = $raw;
         }
@@ -1216,24 +1207,73 @@ class WhatsAppWebhook
         return $text;
     }
 
+    /**
+     * Lädt den FAQ-Bot (Unterordner faqbot/ des Plugins), wenn er in den Plugin-Einstellungen aktiv ist.
+     *
+     * Reihenfolge der Konfiguration: faqbot/config.defaults.php < include/faq-bot/config.php (alte,
+     * getrennte Installation – nur noch als Übergang gelesen) < faqbot/config.local.php < Plugin-Einstellungen.
+     * Wurde "FAQ-Bot aktiv" noch nie gespeichert, gilt der Schalter 'enabled' der alten Installation,
+     * damit der Bot beim Umstieg nicht unbemerkt aus- oder angeht.
+     *
+     * @return FaqBot|null
+     */
     private function getFaqBot()
     {
         if ($this->faqBot !== false) {
             return $this->faqBot;
         }
         $this->faqBot = null;
-        $dir = rtrim(defined('FAQBOT_DIR') ? FAQBOT_DIR : INCLUDE_DIR . 'faq-bot', '/\\') . '/';
-        if (!is_file($dir . 'FaqBot.php') || !is_file($dir . 'config.php')) {
-            return null;
-        }
         try {
-            require_once $dir . 'FaqBot.php';
-            $botConfig = require $dir . 'config.php';
-            if (!empty($botConfig['enabled'])) {
-                $this->faqBot = new FaqBot($botConfig);
+            $legacy = [];
+            $legacyFile = INCLUDE_DIR . 'faq-bot/config.php';
+            if (is_file($legacyFile)) {
+                $legacy = require $legacyFile;
+                if (!is_array($legacy)) {
+                    $legacy = [];
+                }
             }
+            $enabled = $this->config->get('faqbot_enabled');
+            if ($enabled === null || $enabled === '') {
+                $enabled = !empty($legacy['enabled']);
+            }
+            if (!$enabled || in_array($enabled, ['0', 'false'], true)) {
+                return null;
+            }
+
+            require_once __DIR__ . '/faqbot/FaqBot.php';
+            unset($legacy['enabled']);
+            $over = [];
+            $url = trim((string) $this->config->get('faqbot_faq_url'));
+            if ($url !== '') {
+                $over['faq_url'] = $url;
+            }
+            $misses = $this->config->get('faqbot_auto_handover');
+            if ($misses !== null && $misses !== '') {
+                $over['auto_handover_after_misses'] = max(0, (int) $misses);
+            }
+            foreach (preg_split('/\r?\n/', (string) $this->config->get('faqbot_synonyms')) as $line) {
+                if (strpos($line, '=') === false) {
+                    continue;
+                }
+                [$from, $to] = array_map('trim', explode('=', $line, 2));
+                if ($from !== '' && $to !== '') {
+                    $over['synonyms'][mb_strtolower($from)] = mb_strtolower($to);
+                }
+            }
+
+            $cfg = FaqBot::loadConfig($over, $legacy);
+            $cfg['enabled'] = true;
+            if (empty($cfg['data_dir'])) {
+                // <osTicket>/include/ -> zwei Ebenen höher, also außerhalb von htdocs
+                $cfg['data_dir'] = dirname(rtrim(INCLUDE_DIR, '/\\'), 2) . '/faqbot-data';
+            }
+            if (empty($cfg['session_salt'])) {
+                $cfg['session_salt'] = hash('sha256', (defined('SECRET_SALT') ? SECRET_SALT : '') . '|whatsapp-faqbot');
+            }
+            $this->faqBot = new FaqBot($cfg);
         } catch (Throwable $e) {
             error_log('WhatsApp Plugin: FAQ-Bot konnte nicht geladen werden - ' . $e->getMessage());
+            $this->faqBot = null;
         }
         return $this->faqBot;
     }
