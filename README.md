@@ -287,11 +287,24 @@ Die Liste der Signalwoerter ist in der Plugin-Konfiguration anpassbar.
 
 Wenn ein Steuerwort am Anfang einer Nachricht erkannt wird, aber das Format ungueltig ist (z.B. `WECHSEL 'FFK-123` statt `Ticket-Wechsel #FFK-123`), wird eine Fehlermeldung gesendet und **kein neues Ticket erstellt**.
 
+### Ticket anzeigen
+
+`ANZEIGEN` bzw. `ANZEIGEN #123456` zeigt Status und die letzten 5 Nachrichten des Tickets (ohne interne Notizen).
+
+### Neues Ticket ohne Schliessen
+
+`NEU` loest die Zuordnung zum offenen Ticket (Status `unlinked`). Das Ticket bleibt offen, die naechste Nachricht erstellt ein neues Ticket.
+
 ### Medien-Nachrichten
 
-Wenn ein Kunde ein Bild, Video oder Dokument sendet, erhaelt er automatisch:
-- Hinweis dass Dateien per Email eingereicht werden muessen
-- mailto-Link mit vorausgefuellter Ticketnummer
+Bilder, Dokumente, Audio, Video und Kontakte werden als Anhang an das Ticket angefuegt.
+
+### FAQ-Bot (optional)
+
+Liegt `osticket-plugin/faq-bot/` unter `include/faq-bot/` im osTicket, beantwortet der Bot Fragen ohne offenes Ticket
+zuerst aus der Knowledge-Base. Erst wenn er nicht helfen kann, wird ein Ticket mit dem Verlauf angelegt.
+Installation und Einstellungen: [`osticket-plugin/faq-bot/README.md`](osticket-plugin/faq-bot/README.md)
+(`config.example.php` nach `config.php` kopieren, `session_salt` setzen).
 
 ---
 

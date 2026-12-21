@@ -30,6 +30,13 @@ class WhatsAppWebhook
     private $api;
 
     /**
+     * FAQ-Bot (null = deaktiviert, false = noch nicht geladen)
+     *
+     * @var FaqBot|null|false
+     */
+    private $faqBot = false;
+
+    /**
      * Konstruktor
      *
      * Initialisiert den Webhook-Handler mit der Plugin-Konfiguration
@@ -40,10 +47,7 @@ class WhatsAppWebhook
     public function __construct($config)
     {
         $this->config = $config;
-        $this->api = new WhatsAppApi(
-            $config->get('service_url'),
-            $config->get('api_key')
-        );
+        $this->api = WhatsAppApi::fromConfig($config);
     }
 
     /**
@@ -105,7 +109,31 @@ class WhatsAppWebhook
 
         // 1. Medien-Nachricht prüfen
         if ($this->isMediaMessage($type)) {
-            return $this->handleMediaMessage($data, $mapping);
+            if (!empty($data['media']['data'])) {
+                // Media-Daten vorhanden → normal als Nachricht mit Anhang verarbeiten
+                $data['name'] = $name;
+                if ($mapping) {
+                    return $this->addMessageToTicket($mapping, $data);
+                } elseif ($this->getFaqBot()) {
+                    // FAQ-Bot: Datei/Bild = Nutzer braucht einen Menschen → Ticket mit bisherigem Verlauf
+                    return $this->handleWithFaqBot($data, $name, true);
+                } else {
+                    return $this->createTicket($data);
+                }
+            } else {
+                // Kein Media-Download (Fehler oder Sticker) → Ablehnungsnachricht
+                return $this->handleMediaMessage($data, $mapping);
+            }
+        }
+
+        // 1b. Unbekannter Nachrichtentyp - nur loggen, kein Ticket erstellen
+        if ($type === 'unknown') {
+            error_log('WhatsApp Plugin: Unknown message type from ' . $phone . ' - ignored');
+            return [
+                'success' => true,
+                'action' => 'unknown_type_ignored',
+                'message' => 'Unknown message type - logged only',
+            ];
         }
 
         // 2. Schließen-Keyword prüfen - auch ohne Mapping (um kein neues Ticket zu erstellen)
@@ -149,6 +177,12 @@ class WhatsAppWebhook
             return $this->listOpenTickets($phone);
         }
 
+        // 4b. Ticket-Inhalt anzeigen ("ANZEIGEN" oder "ANZEIGEN #123456")
+        $show = $this->parseShowCommand($text);
+        if ($show !== null) {
+            return $this->showTicket($phone, $show, $mapping);
+        }
+
         // 5. Ticket-Wechsel-Befehl prüfen
         $switchTicketNumber = $this->parseTicketSwitch($text);
         if ($switchTicketNumber) {
@@ -163,8 +197,15 @@ class WhatsAppWebhook
         }
 
         // 8. Normale Nachrichtenverarbeitung
-        if (empty($text)) {
+        // Nicht empty(): empty("0") ist in PHP true, dann käme der Ausstieg *0* nie beim Bot an.
+        if (trim((string) $text) === '') {
             return ['success' => false, 'error' => 'Empty message'];
+        }
+
+        // 8b. FAQ-Bot: Ohne offenes Ticket beantwortet zuerst der Assistent die Frage.
+        //     Ein Ticket entsteht erst, wenn der Nutzer aussteigt (*0*, "hilft nicht" …).
+        if (!$mapping && $this->getFaqBot()) {
+            return $this->handleWithFaqBot($data, $name, false);
         }
 
         // 9. Prüfen ob es sich um ein Signalwort handelt das kein Ticket erstellen soll
@@ -204,7 +245,7 @@ class WhatsAppWebhook
      */
     private function isMediaMessage($type)
     {
-        $mediaTypes = ['image', 'video', 'audio', 'document', 'sticker'];
+        $mediaTypes = ['image', 'video', 'audio', 'document', 'sticker', 'contact'];
         return in_array($type, $mediaTypes);
     }
 
@@ -256,6 +297,28 @@ class WhatsAppWebhook
     }
 
     /**
+     * Erstellt ein osTicket-Attachment-Array aus Webhook-Media-Daten
+     *
+     * Konvertiert das Media-Objekt vom Webhook (base64-kodiert)
+     * in das von osTicket erwartete Attachment-Format.
+     *
+     * @param array $media Media-Daten: { data: base64, mimetype, filename }
+     * @return array|null Attachment-Array oder null bei ungültigen Daten
+     */
+    private function buildAttachment($media)
+    {
+        if (empty($media['data']) || empty($media['mimetype'])) {
+            return null;
+        }
+        return [
+            'name' => $media['filename'] ?? 'attachment',
+            'type' => $media['mimetype'],
+            'data' => $media['data'],
+            'encoding' => 'base64',
+        ];
+    }
+
+    /**
      * Erstellt einen mailto-Link mit vorausgefüllter Ticketnummer
      *
      * @param string $ticketNumber Ticketnummer für den Betreff
@@ -291,7 +354,7 @@ class WhatsAppWebhook
 
         // NUR das Haupt-Keyword prüfen
         $closeKeyword = $this->config->get('close_keyword') ?: 'SCHLIESSEN';
-        return strcasecmp($text, $closeKeyword) === 0;
+        return $this->matchesKeyword($text, $closeKeyword);
     }
 
     /**
@@ -308,7 +371,7 @@ class WhatsAppWebhook
         }
 
         $listKeyword = $this->config->get('list_keyword') ?: 'OFFEN';
-        return strcasecmp($text, $listKeyword) === 0;
+        return $this->matchesKeyword($text, $listKeyword);
     }
 
     /**
@@ -328,7 +391,7 @@ class WhatsAppWebhook
         }
 
         $newKeyword = $this->config->get('new_keyword') ?: 'NEU';
-        return strcasecmp($text, $newKeyword) === 0;
+        return $this->matchesKeyword($text, $newKeyword);
     }
 
     /**
@@ -347,7 +410,7 @@ class WhatsAppWebhook
         $ticketNumber = $mapping['ticket_number'];
 
         // Mapping als "unlinked" markieren (Ticket bleibt offen)
-        WhatsAppMapping::updateStatus($mapping['id'], 'unlinked');
+        WhatsAppMapping::updateStatus($mapping['id'], WhatsAppConstants::STATUS_UNLINKED);
 
         // Bestätigungsnachricht senden
         $template = $this->config->get('new_ticket_message')
@@ -463,11 +526,12 @@ class WhatsAppWebhook
         }
 
         // 2. Tickets von Usern mit dieser Telefonnummer (Email/Web-Tickets)
-        // Suche User mit passender Telefonnummer
+        // Exakter Match statt LIKE '%…%' (kein Cross-Customer-Treffer).
+        $phoneCondition = WhatsAppUtils::phoneMatchSql('c.phone', $phone);
         $sql = "SELECT DISTINCT u.id as user_id
                 FROM `{$prefix}user` u
                 JOIN `{$prefix}user__cdata` c ON u.id = c.user_id
-                WHERE c.phone LIKE " . db_input('%' . $cleanPhone . '%');
+                WHERE {$phoneCondition}";
 
         $userResult = db_query($sql);
         $userIds = [];
@@ -551,12 +615,10 @@ class WhatsAppWebhook
         // 2. Pruefen ob Ticket-Eigentuemer diese Telefonnummer hat
         $user = $ticket->getUser();
         if ($user) {
-            $userPhone = preg_replace('/\D/', '', $user->getPhone() ?: '');
-            // Flexibler Vergleich (Telefonnummer kann Teil sein)
-            if ($userPhone && (
-                strpos($userPhone, $cleanPhone) !== false ||
-                strpos($cleanPhone, $userPhone) !== false
-            )) {
+            $userPhone = $user->getPhone() ?: '';
+            // Exakter Vergleich (E.164/national-tolerant), KEIN Substring –
+            // sonst bekäme die kürzere Nummer Zugriff auf fremde Tickets.
+            if (WhatsAppUtils::phonesMatch($userPhone, $phone)) {
                 return true;
             }
 
@@ -568,12 +630,13 @@ class WhatsAppWebhook
         }
 
         // 3. Pruefen ob ein User mit dieser Telefonnummer das Ticket besitzt
+        $phoneCondition = WhatsAppUtils::phoneMatchSql('c.phone', $phone);
         $sql = "SELECT u.id
                 FROM `{$prefix}user` u
                 JOIN `{$prefix}user__cdata` c ON u.id = c.user_id
                 JOIN `{$prefix}ticket` t ON t.user_id = u.id
                 WHERE t.ticket_id = " . (int) $ticket->getId() . "
-                AND c.phone LIKE " . db_input('%' . $cleanPhone . '%') . "
+                AND {$phoneCondition}
                 LIMIT 1";
 
         $result = db_query($sql);
@@ -676,23 +739,60 @@ class WhatsAppWebhook
      */
     private function startsWithControlWord($text)
     {
-        $text = trim($text);
-        $lowerText = strtolower($text);
+        $norm = $this->normalizeCommand($text);
 
         $keywords = [
-            'close' => strtolower($this->config->get('close_keyword') ?: 'SCHLIESSEN'),
-            'switch' => strtolower($this->config->get('switch_keyword') ?: 'Ticket-Wechsel'),
-            'new' => strtolower($this->config->get('new_keyword') ?: 'NEU'),
-            'list' => strtolower($this->config->get('list_keyword') ?: 'OFFEN'),
+            'close' => $this->config->get('close_keyword') ?: 'SCHLIESSEN',
+            'switch' => $this->config->get('switch_keyword') ?: 'Ticket-Wechsel',
+            'new' => $this->config->get('new_keyword') ?: 'NEU',
+            'list' => $this->config->get('list_keyword') ?: 'OFFEN',
+            'show' => $this->getShowKeyword(),
         ];
 
         foreach ($keywords as $type => $keyword) {
-            if (strpos($lowerText, $keyword) === 0) {
+            $kw = $this->normalizeCommand($keyword);
+            // Nur als ganzes Wort: "neue App ..." oder "offene Rechnung" sind KEINE Steuerwörter
+            if ($kw === '' || !preg_match('/^' . preg_quote($kw, '/') . '(?![\p{L}\p{N}])/u', $norm)) {
+                continue;
+            }
+            // Ticket-Wechsel ist eindeutig. Bei den kurzen Wörtern nur kurze Nachrichten als
+            // (falsch geschriebenes) Kommando werten, längere Texte sind normale Nachrichten.
+            if ($type === 'switch' || count(preg_split('/\s+/u', $norm)) <= 3) {
                 return ['type' => $type, 'keyword' => $keyword];
             }
         }
 
         return false;
+    }
+
+    /**
+     * Normalisiert eine Nachricht für den Kommando-Vergleich:
+     * Groß-/Kleinschreibung, ß, Satzzeichen/Emojis am Rand, Mehrfach-Leerzeichen, "bitte"/"danke".
+     *
+     * @param string $text
+     * @return string
+     */
+    private function normalizeCommand($text)
+    {
+        $t = mb_strtolower(trim((string) $text), 'UTF-8');
+        $t = str_replace('ß', 'ss', $t);
+        $t = preg_replace('/^[\s\p{P}\p{S}]+|[\s\p{P}\p{S}]+$/u', '', $t);
+        $t = preg_replace('/\s+/u', ' ', $t);
+        $t = preg_replace('/^(bitte|mal) |( bitte| mal| danke)+$/u', '', $t);
+        return trim($t);
+    }
+
+    /**
+     * Eindeutiger Vergleich einer Nachricht mit einem Steuerwort ("Offen?", "schließen bitte" …).
+     *
+     * @param string $text
+     * @param string $keyword
+     * @return bool
+     */
+    private function matchesKeyword($text, $keyword)
+    {
+        $norm = $this->normalizeCommand($text);
+        return $norm !== '' && $norm === $this->normalizeCommand($keyword);
     }
 
     /**
@@ -713,6 +813,7 @@ class WhatsAppWebhook
             'switch' => ($this->config->get('switch_keyword') ?: 'Ticket-Wechsel') . ' #[Ticketnummer]',
             'new' => $this->config->get('new_keyword') ?: 'NEU',
             'list' => $this->config->get('list_keyword') ?: 'OFFEN',
+            'show' => $this->getShowKeyword() . ' [#Ticketnummer]',
         ];
 
         $template = $this->config->get('control_word_error_message')
@@ -881,9 +982,10 @@ class WhatsAppWebhook
         }
 
         $switchKeyword = $this->config->get('switch_keyword') ?: 'Ticket-Wechsel';
+        $text = preg_replace('/[\s.!?,;:]+$/u', '', $text);
 
         // Pattern: "Ticket-Wechsel #123456" oder "Ticket-Wechsel 123456"
-        $pattern = '/^' . preg_quote($switchKeyword, '/') . '\s*#?\s*([A-Za-z0-9-]+)$/i';
+        $pattern = '/^' . preg_quote($switchKeyword, '/') . '\s*#?\s*([A-Za-z0-9-]+)$/iu';
 
         if (preg_match($pattern, $text, $matches)) {
             return trim($matches[1]);
@@ -982,6 +1084,236 @@ class WhatsAppWebhook
      * @param array $data Nachrichtendaten (phone, text, name, messageId)
      * @return array Response mit action 'created' und ticket_id/ticket_number
      */
+    /**
+     * Lädt den FAQ-Bot, falls installiert und in seiner config.php aktiviert.
+     *
+     * Erwartet den Bot unter include/faq-bot/ (oder FAQBOT_DIR in ost-config.php definieren).
+     *
+     * @return FaqBot|null
+     */
+    private function getShowKeyword()
+    {
+        return $this->config->get('show_keyword') ?: 'ANZEIGEN';
+    }
+
+    /**
+     * Erkennt "ANZEIGEN" bzw. "ANZEIGEN #123456".
+     *
+     * @param string $text
+     * @return string|null '' = aktives Ticket, Ticketnummer, oder null (kein Anzeige-Befehl)
+     */
+    private function parseShowCommand($text)
+    {
+        if ($this->matchesKeyword($text, $this->getShowKeyword())) {
+            return '';
+        }
+        $text = preg_replace('/[\s.!?,;:]+$/u', '', trim((string) $text));
+        $pattern = '/^' . preg_quote($this->getShowKeyword(), '/') . '\s*#?\s*([A-Za-z0-9-]*\d[A-Za-z0-9-]*)$/iu';
+        return preg_match($pattern, $text, $m) ? $m[1] : null;
+    }
+
+    /**
+     * Schickt Status und die letzten öffentlichen Nachrichten eines Tickets per WhatsApp.
+     * Interne Notizen und ausgeblendete Einträge werden NIE gesendet.
+     *
+     * @param string $phone
+     * @param string $ticketNumber '' = aktives Ticket bzw. das einzige offene Ticket
+     * @param array|null $mapping
+     * @return array Response
+     */
+    private function showTicket($phone, $ticketNumber, $mapping)
+    {
+        $notFound = function ($number) use ($phone) {
+            $template = $this->config->get('switch_error_message')
+                ?: "Ticket #{ticket_number} wurde nicht gefunden oder gehört nicht zu Ihnen.";
+            $this->api->sendMessage($phone, $this->replaceVariables($template, ['ticket_number' => $number]));
+            return ['success' => false, 'error' => 'Ticket not found', 'ticket_number' => $number];
+        };
+
+        $ticket = null;
+        if ($ticketNumber !== '') {
+            $ticket = Ticket::lookupByNumber($ticketNumber);
+            if (!$ticket || !$this->verifyTicketAccess($ticket, $phone)) {
+                return $notFound($ticketNumber);
+            }
+        } elseif ($mapping) {
+            $ticket = Ticket::lookup($mapping['ticket_id']);
+        } else {
+            $open = $this->findAllOpenTicketsForPhone($phone);
+            if (count($open) !== 1) {
+                // keins oder mehrere → Liste schicken (enthält den Hinweis auf die Ticketnummer)
+                return $this->listOpenTickets($phone);
+            }
+            $ticket = Ticket::lookupByNumber($open[0]['number']);
+        }
+        if (!$ticket) {
+            return $notFound($ticketNumber);
+        }
+
+        $max = (int) ($this->config->get('show_max_entries') ?: 5);
+        $entries = clone $ticket->getThread()->getEntries();   // ohne FLAG_HIDDEN
+        $entries->filter(['type__in' => ['M', 'R']])           // nur Kunde + Antworten, KEINE internen Notizen
+            ->order_by('-id')
+            ->limit($max);
+        $entries = array_reverse(iterator_to_array($entries, false));
+
+        $lines = ['*Ticket #' . $ticket->getNumber() . '* – ' . $ticket->getSubject(),
+                  'Status: ' . $ticket->getStatus(), ''];
+        foreach ($entries as $e) {
+            $who = $e->getType() === 'R' ? 'Support' : 'Sie';
+            $when = date('d.m. H:i', strtotime($e->getCreateDate()));
+            $lines[] = "[$when] *$who:*";
+            $lines[] = $this->threadBodyToWhatsApp($e->getBody(), 700);
+            $lines[] = '';
+        }
+        if (!$entries) {
+            $lines[] = '(noch keine Nachrichten)';
+            $lines[] = '';
+        }
+
+        $isActive = $mapping && (int) $mapping['ticket_id'] === (int) $ticket->getId();
+        $switchKeyword = $this->config->get('switch_keyword') ?: 'Ticket-Wechsel';
+        if ($ticket->isClosed()) {
+            $lines[] = '_Dieses Ticket ist geschlossen._';
+        } elseif ($isActive) {
+            $lines[] = '_Antworten Sie einfach hier, um weitere Informationen zu diesem Ticket hinzuzufügen._';
+        } else {
+            $lines[] = "_Um Informationen zu diesem Ticket hinzuzufügen, senden Sie zuerst: {$switchKeyword} #" . $ticket->getNumber() . '_';
+        }
+
+        $message = implode("\n", $lines);
+        if (mb_strlen($message) > 3900) {
+            $message = '…' . mb_substr($message, -3900);
+        }
+        $this->api->sendMessage($phone, $message);
+
+        return ['success' => true, 'action' => 'ticket_shown', 'ticket_number' => $ticket->getNumber()];
+    }
+
+    /**
+     * ThreadEntryBody (HTML oder Text) in WhatsApp-Text umwandeln und kürzen.
+     *
+     * @param ThreadEntryBody $body
+     * @param int $maxLength
+     * @return string
+     */
+    private function threadBodyToWhatsApp($body, $maxLength)
+    {
+        $raw = (string) $body->getClean();
+        if ($body->getType() === 'html') {
+            if (!class_exists('KbSource') && $this->getFaqBot() === null) {
+                $text = html_entity_decode(strip_tags(preg_replace('#<br\s*/?>|</p>#i', "\n", $raw)), ENT_QUOTES, 'UTF-8');
+            } else {
+                $text = KbSource::htmlToWhatsApp($raw);
+            }
+        } else {
+            $text = $raw;
+        }
+        $text = trim(preg_replace("/\n{3,}/", "\n\n", $text));
+        if (mb_strlen($text) > $maxLength) {
+            $text = rtrim(mb_substr($text, 0, $maxLength)) . ' …';
+        }
+        return $text;
+    }
+
+    private function getFaqBot()
+    {
+        if ($this->faqBot !== false) {
+            return $this->faqBot;
+        }
+        $this->faqBot = null;
+        $dir = rtrim(defined('FAQBOT_DIR') ? FAQBOT_DIR : INCLUDE_DIR . 'faq-bot', '/\\') . '/';
+        if (!is_file($dir . 'FaqBot.php') || !is_file($dir . 'config.php')) {
+            return null;
+        }
+        try {
+            require_once $dir . 'FaqBot.php';
+            $botConfig = require $dir . 'config.php';
+            if (!empty($botConfig['enabled'])) {
+                $this->faqBot = new FaqBot($botConfig);
+            }
+        } catch (Throwable $e) {
+            error_log('WhatsApp Plugin: FAQ-Bot konnte nicht geladen werden - ' . $e->getMessage());
+        }
+        return $this->faqBot;
+    }
+
+    /**
+     * Gibt die Nachricht an den FAQ-Bot. Will der Nutzer einen Mitarbeiter (Ausstieg),
+     * wird ein Ticket mit dem kompletten Gesprächsverlauf angelegt.
+     *
+     * @param array $data Nachrichtendaten
+     * @param string $name Bereinigter Kontaktname
+     * @param bool $isMedia true = Datei/Bild erhalten → sofort übergeben
+     * @return array Response
+     */
+    private function handleWithFaqBot($data, $name, $isMedia)
+    {
+        $bot = $this->getFaqBot();
+        $phone = $data['phone'];
+        $data['name'] = $name;
+
+        try {
+            if ($isMedia) {
+                $label = '[' . ucfirst($data['type'] ?? 'Datei') . ' gesendet'
+                    . (!empty($data['media']['filename']) ? ': ' . $data['media']['filename'] : '') . ']';
+                $caption = trim($data['text'] ?? '');
+                $result = $bot->forceHandover($phone, $label . ($caption !== '' ? "\n" . $caption : ''),
+                    'Kunde hat eine Datei geschickt');
+            } else {
+                $result = $bot->handle($phone, $data['text']);
+            }
+        } catch (Throwable $e) {
+            // Bot defekt → wie bisher direkt ein Ticket anlegen, damit keine Anfrage verloren geht
+            error_log('WhatsApp Plugin: FAQ-Bot Fehler - ' . $e->getMessage());
+            return $this->createTicket($data);
+        }
+
+        if (empty($result['handover'])) {
+            if ($result['reply'] !== null) {
+                $this->api->sendMessage($phone, $result['reply']);
+            }
+            return ['success' => true, 'action' => 'faqbot_reply'];
+        }
+
+        // Ausstieg → Ticket mit Verlauf
+        $data['text'] = $this->formatTranscriptForTicket($result['transcript']);
+        if (!empty($result['subject'])) {
+            $subject = preg_replace('/\s+/u', ' ', $result['subject']);
+            $data['subject'] = 'WhatsApp: ' . (mb_strlen($subject) > 80 ? mb_substr($subject, 0, 77) . '…' : $subject);
+        }
+        $data['suppress_confirmation'] = true;
+        $response = $this->createTicket($data);
+
+        if (!empty($response['success'])) {
+            $bot->handoverDone($phone);
+            $this->api->sendMessage($phone, str_replace('{ticket_number}', $response['ticket_number'], $result['reply']));
+            $response['action'] = 'faqbot_handover';
+        } else {
+            // Verlauf bleibt erhalten, beim nächsten Ausstieg wird es erneut versucht
+            $this->api->sendMessage($phone, $result['failed_reply']);
+        }
+        return $response;
+    }
+
+    /**
+     * Gesprächsverlauf für den Ticket-Thread aufbereiten (HTML bei Rich-Text, sonst Text).
+     *
+     * @param string $transcript
+     * @return string
+     */
+    private function formatTranscriptForTicket($transcript)
+    {
+        global $cfg;
+        if (!$cfg || !$cfg->isRichTextEnabled()) {
+            return $transcript;
+        }
+        $html = htmlspecialchars($transcript, ENT_QUOTES, 'UTF-8');
+        $html = preg_replace('/^(\[[^\]\n]+\] (Kunde|Assistent):)$/mu', '<strong>$1</strong>', $html);
+        $html = preg_replace('/^(Gesprächsverlauf mit dem FAQ-Assistenten.*)$/mu', '<strong>$1</strong>', $html);
+        return nl2br($html);
+    }
+
     private function createTicket($data)
     {
         $phone = $data['phone'];
@@ -1016,11 +1348,19 @@ class WhatsAppWebhook
             'name' => $name,
             'email' => $email,
             'phone' => '+' . $phone,
-            'subject' => 'WhatsApp Anfrage von ' . $name,
+            'subject' => $data['subject'] ?? ('WhatsApp Anfrage von ' . $name),
             'message' => $text,
             'source' => 'API',
             'autorespond' => false,
         ];
+
+        // Media-Anhang hinzufügen falls vorhanden
+        if (!empty($data['media'])) {
+            $attachment = $this->buildAttachment($data['media']);
+            if ($attachment) {
+                $ticketData['attachments'] = [$attachment];
+            }
+        }
 
         // topicId/deptId nur setzen wenn ein echter Wert vorhanden ist (nicht 0, nicht leer)
         // Note: empty("0") returns true in PHP, so we need explicit int conversion
@@ -1073,7 +1413,7 @@ class WhatsAppWebhook
         }
 
         // Bestätigung senden
-        if ($this->config->get('auto_response')) {
+        if ($this->config->get('auto_response') && empty($data['suppress_confirmation'])) {
             $this->sendConfirmation($phone, $name, $ticket->getNumber());
         }
 
@@ -1124,6 +1464,14 @@ class WhatsAppWebhook
             'message' => $text,
             'userId' => $userId,
         ];
+
+        // Media-Anhang hinzufügen falls vorhanden
+        if (!empty($data['media'])) {
+            $attachment = $this->buildAttachment($data['media']);
+            if ($attachment) {
+                $vars['attachments'] = [$attachment];
+            }
+        }
 
         // Nachricht zum Ticket hinzufügen
         // alert=false verhindert Collaborator-Benachrichtigungen die Fehler verursachen koennen
@@ -1240,13 +1588,14 @@ class WhatsAppWebhook
 
         $prefix = TABLE_PREFIX;
 
-        // Telefonnummer bereinigen - nur Ziffern und + erlauben
-        $cleanPhone = preg_replace('/[^0-9+]/', '', $phone);
+        // Exakter Telefonnummer-Match (keine Sub-String-Treffer, die fremde
+        // Kunden erwischen könnten) – siehe WhatsAppUtils::phoneMatchSql.
+        $phoneCondition = WhatsAppUtils::phoneMatchSql('c.phone', $phone);
 
         // In user__cdata Tabelle suchen wo Telefonnummern gespeichert sind
         $sql = "SELECT u.* FROM `{$prefix}user` u
                 JOIN `{$prefix}user__cdata` c ON u.id = c.user_id
-                WHERE c.phone LIKE " . db_input('%' . $cleanPhone . '%') . "
+                WHERE {$phoneCondition}
                 LIMIT 1";
 
         $result = db_query($sql);
@@ -1282,30 +1631,35 @@ class WhatsAppWebhook
             'uid' => $user->getId(),
         ];
 
+        // Anhänge übernehmen falls vorhanden
+        if (!empty($data['attachments'])) {
+            $vars['attachments'] = $data['attachments'];
+        }
+
         if (!empty($data['topicId'])) {
             $vars['topicId'] = (int) $data['topicId'];
-            error_log('WhatsApp Plugin: Setting topicId: ' . $vars['topicId']);
+            //error_log('WhatsApp Plugin: Setting topicId: ' . $vars['topicId']);
         } else {
             // osTicket Default-Topic verwenden falls keins konfiguriert
             if ($cfg && method_exists($cfg, 'getDefaultTopicId')) {
                 $defaultTopicId = $cfg->getDefaultTopicId();
                 if ($defaultTopicId) {
                     $vars['topicId'] = (int) $defaultTopicId;
-                    error_log('WhatsApp Plugin: Using osTicket default topic_id: ' . $defaultTopicId);
+                    //error_log('WhatsApp Plugin: Using osTicket default topic_id: ' . $defaultTopicId);
                 }
             }
         }
 
         if (!empty($data['deptId'])) {
             $vars['deptId'] = (int) $data['deptId'];
-            error_log('WhatsApp Plugin: Setting deptId: ' . $vars['deptId']);
+            //error_log('WhatsApp Plugin: Setting deptId: ' . $vars['deptId']);
         } else {
             // osTicket Default-Department verwenden falls keins konfiguriert
             if ($cfg && method_exists($cfg, 'getDefaultDeptId')) {
                 $defaultDeptId = $cfg->getDefaultDeptId();
                 if ($defaultDeptId) {
                     $vars['deptId'] = (int) $defaultDeptId;
-                    error_log('WhatsApp Plugin: Using osTicket default dept_id: ' . $defaultDeptId);
+                    //error_log('WhatsApp Plugin: Using osTicket default dept_id: ' . $defaultDeptId);
                 }
             }
         }
@@ -1314,7 +1668,7 @@ class WhatsAppWebhook
         $errors = []; // Errors-Array explizit initialisieren
 
         try {
-            error_log('WhatsApp Plugin: Creating ticket with vars - ' . print_r($vars, true));
+            //error_log('WhatsApp Plugin: Creating ticket with vars - ' . print_r($vars, true));
 
             $ticket = Ticket::create($vars, $errors, 'API', false, false);
 
@@ -1324,7 +1678,7 @@ class WhatsAppWebhook
             }
 
             if ($ticket instanceof Ticket) {
-                error_log('WhatsApp Plugin: Ticket created - ID: ' . $ticket->getId() . ', Number: ' . $ticket->getNumber());
+                //error_log('WhatsApp Plugin: Ticket created - ID: ' . $ticket->getId() . ', Number: ' . $ticket->getNumber());
 
                 // Verifizieren dass Ticket in Datenbank existiert
                 $verifyTicket = Ticket::lookup($ticket->getId());

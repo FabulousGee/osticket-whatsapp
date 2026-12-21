@@ -59,7 +59,7 @@ class WhatsAppPluginConfig extends PluginConfig
                 'hint' => 'API-Schlüssel für sichere Kommunikation mit dem Service',
                 'configuration' => [
                     'size' => 60,
-                    'length' => 255,
+                    'length' => 256,
                 ],
             ]),
 
@@ -76,7 +76,7 @@ class WhatsAppPluginConfig extends PluginConfig
                 'default' => '',
                 'configuration' => [
                     'size' => 60,
-                    'length' => 64,
+                    'length' => 256,
                 ],
             ]),
 
@@ -149,6 +149,22 @@ class WhatsAppPluginConfig extends PluginConfig
                 'configuration' => [
                     'size' => 40,
                     'length' => 100,
+                ],
+            ]),
+
+            'append_timestamp' => new BooleanField([
+                'label' => 'Zeitstempel an Nachrichten anhängen',
+                'hint' => 'Hängt am Ende jeder ausgehenden WhatsApp-Nachricht zwei Leerzeilen und das aktuelle Datum/Uhrzeit (kursiv) an. Reduziert die Ähnlichkeit von Massen-Nachrichten und damit das Risiko von WhatsApp Anti-Spam-Aktionen.',
+                'default' => true,
+            ]),
+
+            'timestamp_format' => new TextboxField([
+                'label' => 'Zeitstempel-Format',
+                'hint' => 'PHP date()-Format für den angehängten Zeitstempel. Beispiele: "d.m.Y H:i" → 06.06.2026 14:30; "d.m.Y H:i:s" → mit Sekunden; "j. F Y, H:i \U\h\r" → 6. Juni 2026, 14:30 Uhr. Nur wirksam, wenn der Zeitstempel aktiviert ist.',
+                'default' => 'd.m.Y H:i',
+                'configuration' => [
+                    'size' => 30,
+                    'length' => 50,
                 ],
             ]),
 
