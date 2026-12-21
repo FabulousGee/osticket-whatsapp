@@ -1,8 +1,10 @@
 <?php
-// Kopieren nach config.php und anpassen.
+// Standardwerte des FAQ-Bots. NICHT hier ändern: eigene Werte in config.local.php
+// (gleicher Aufbau, nur die geänderten Schlüssel; wird bei Updates nicht überschrieben).
+// Ein/Aus, FAQ-Link, Synonyme und automatische Übergabe stellt man in den Plugin-Einstellungen ein.
 return [
-    // false = Bot aus, der WhatsApp-Webhook legt wie bisher sofort Tickets an
-    'enabled' => true,
+    // Ein/Aus: Plugin-Einstellung "FAQ-Bot aktiv"
+    'enabled' => false,
 
     // --- Quelle der FAQ ---------------------------------------------------
     // 'osticket' = direkt aus der osTicket-Datenbank lesen
@@ -34,7 +36,7 @@ return [
     // --- Arbeitsverzeichnis (Cache, Sitzungen, Protokoll) -----------------
     // Liegt der Bot unter htdocs/include/faq-bot, landen die Daten so AUSSERHALB von htdocs
     // (apps/support/faqbot-data). Das Verzeichnis muss für PHP beschreibbar sein.
-    'data_dir' => dirname(__DIR__, 3) . '/faqbot-data',
+    'data_dir' => null,  // null = <osTicket-Verzeichnis>/../faqbot-data (außerhalb von htdocs)
 
     // --- Trefferschwellen (0..1) ------------------------------------------
     'threshold_answer'  => 0.55,  // ab hier wird direkt geantwortet ...
@@ -43,7 +45,7 @@ return [
     'max_suggestions'   => 3,
 
     // Zufälliger Text: damit werden die Telefonnummern für die Sitzungsdateien gehasht
-    'session_salt' => 'HIER-EINE-LANGE-ZUFALLSZEICHENKETTE-EINTRAGEN',
+    'session_salt' => '',  // '' = aus osTickets SECRET_SALT abgeleitet
 
     // --- Gespräch & Übergabe an Mitarbeiter --------------------------------
     // Nach so vielen Stunden ohne Nachricht beginnt ein neues Gespräch (neuer Verlauf)

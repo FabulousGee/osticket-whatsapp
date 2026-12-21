@@ -280,7 +280,8 @@ class WhatsAppPlugin extends Plugin
 
         if (isset($data['status_id'])) {
             $status = TicketStatus::lookup($data['status_id']);
-            if ($status && $status->isCloseable()) {
+            // TicketStatus kennt kein isCloseable() – Zustand direkt prüfen
+            if ($status && $status->getState() === 'closed') {
                 // Ticket wurde geschlossen - wird von onTicketClosed behandelt
             }
         }

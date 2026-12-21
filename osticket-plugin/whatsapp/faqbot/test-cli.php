@@ -15,8 +15,9 @@ if (PHP_SAPI !== 'cli') {
 }
 
 $args = array_slice($argv, 1);
-$cfgFile = is_file(__DIR__ . '/config.php') ? __DIR__ . '/config.php' : __DIR__ . '/config.example.php';
-$cfg = require $cfgFile;
+$cfg = FaqBot::loadConfig();
+if (empty($cfg['session_salt'])) { $cfg['session_salt'] = 'test-cli'; }
+if (empty($cfg['data_dir'])) { $cfg['data_dir'] = __DIR__ . '/data'; }
 $cfg['data_dir'] = __DIR__ . '/data/test';   // Testdaten immer lokal und getrennt halten
 $cfg['enabled'] = true;
 
@@ -31,7 +32,7 @@ $args = array_values(array_filter($args, function ($a) { return strpos($a, '--')
 
 $bot = new FaqBot($cfg);
 $matcher = $bot->matcher();
-fwrite(STDERR, sprintf("Quelle: %s – %d FAQ geladen (Konfig: %s)\n\n", $cfg['source'], $matcher->count(), basename($cfgFile)));
+fwrite(STDERR, sprintf("Quelle: %s – %d FAQ geladen (Konfig: %s)\n\n", $cfg['source'], $matcher->count(), (is_file(__DIR__ . '/config.local.php') ? 'config.defaults.php + config.local.php' : 'config.defaults.php')));
 
 if ($dump) {
     foreach ((new KbSource($cfg))->load() as $e) {

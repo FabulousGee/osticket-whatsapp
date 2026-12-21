@@ -5,7 +5,7 @@ require_once __DIR__ . '/FaqMatcher.php';
 /**
  * Dialoglogik des FAQ-Assistenten.
  *
- *   $bot = new FaqBot(require __DIR__ . '/config.php');
+ *   $bot = new FaqBot(FaqBot::loadConfig());   // Standardwerte + config.local.php
  *   $r = $bot->handle($absender, $text);
  *
  *   $r['reply']      string|null  Text, der an den Nutzer geschickt wird (null = nichts senden)
@@ -24,6 +24,20 @@ require_once __DIR__ . '/FaqMatcher.php';
  */
 class FaqBot
 {
+    /**
+     * Konfiguration laden, jede Stufe überschreibt die vorige:
+     * config.defaults.php < $base < config.local.php (falls vorhanden) < $overrides (Plugin-Einstellungen).
+     */
+    public static function loadConfig(array $overrides = [], array $base = []): array
+    {
+        $cfg = array_replace_recursive(require __DIR__ . '/config.defaults.php', $base);
+        if (is_file(__DIR__ . '/config.local.php')) {
+            $local = require __DIR__ . '/config.local.php';
+            if (is_array($local)) { $cfg = array_replace_recursive($cfg, $local); }
+        }
+        return array_replace_recursive($cfg, $overrides);
+    }
+
     /** @var array */ private $cfg;
     /** @var FaqMatcher|null */ private $matcher;
     /** @var array|null */ private $entries;

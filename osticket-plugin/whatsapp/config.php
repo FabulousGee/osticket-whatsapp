@@ -228,6 +228,49 @@ class WhatsAppPluginConfig extends PluginConfig
             // ==========================================
             // NACHRICHTEN-VORLAGEN
             // ==========================================
+            // ==========================================
+            // FAQ-BOT
+            // ==========================================
+            'faqbot_section' => new SectionBreakField([
+                'label' => 'FAQ-Bot',
+                'hint' => 'Beantwortet Fragen ohne offenes Ticket zuerst aus der Wissensdatenbank (öffentliche FAQ). Erst wenn der Bot nicht helfen kann (*0*, Datei gesendet …), wird ein Ticket mit dem Verlauf angelegt. Texte und Schwellenwerte: faqbot/config.local.php (Vorlage: faqbot/config.defaults.php).',
+            ]),
+
+            'faqbot_enabled' => new BooleanField([
+                'label' => 'FAQ-Bot aktiv',
+                'hint' => 'Aus: Jede Nachricht ohne offenes Ticket legt sofort ein Ticket an.',
+                'default' => false,
+            ]),
+
+            'faqbot_faq_url' => new TextboxField([
+                'label' => 'Link zum FAQ-Artikel (optional)',
+                'hint' => 'Wird unter jede Antwort gesetzt; %d = FAQ-ID. Beispiel: https://support.example.de/kb/faq.php?id=%d – leer = kein Link.',
+                'configuration' => [
+                    'size' => 60,
+                    'length' => 255,
+                ],
+            ]),
+
+            'faqbot_auto_handover' => new TextboxField([
+                'label' => 'Ticket nach Fehltreffern',
+                'hint' => 'Nach so vielen Fragen ohne Treffer in Folge automatisch ein Ticket anlegen (0 = nie).',
+                'default' => '0',
+                'configuration' => [
+                    'size' => 5,
+                    'length' => 3,
+                ],
+            ]),
+
+            'faqbot_synonyms' => new TextareaField([
+                'label' => 'Synonyme',
+                'hint' => 'Eine Zeile je Synonym: Wort des Nutzers = Wort in den FAQ (z. B. "kennwort = passwort"). Ergänzt die Standardliste.',
+                'configuration' => [
+                    'rows' => 6,
+                    'cols' => 60,
+                    'html' => false,
+                ],
+            ]),
+
             'message_templates' => new SectionBreakField([
                 'label' => 'Nachrichten-Vorlagen',
             ]),

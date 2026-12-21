@@ -7,20 +7,32 @@ Er arbeitet ohne KI und ohne externe Dienste, in reinem PHP ab 7.4 (benötigt `m
 
 | Datei | Zweck |
 |---|---|
-| `config.example.php` | Vorlage → nach `config.php` kopieren und anpassen |
+| `config.defaults.php` | Standardwerte (Texte, Schwellen, Synonyme) – nicht ändern, wird bei Updates ersetzt |
+| `config.local.php` | optional, eigene Werte (gleicher Aufbau, nur geänderte Schlüssel) – bleibt bei Updates erhalten |
 | `KbSource.php` | FAQ aus der osTicket-DB (oder JSON) lesen, HTML → WhatsApp-Format, Cache |
 | `FaqMatcher.php` | Suche (BM25, CISTEM-Stemmer, Tippfehler, Komposita, Trigramme) → Konfidenz 0..1 |
 | `FaqBot.php` | Dialog: `handle($absender, $text)` → Antwort bzw. Übergabe mit Verlauf |
 | `test-cli.php` | Fragen in der Konsole testen, Schwellenwerte einstellen |
 | `sample-faq.json` | Beispiel-FAQ zum Testen ohne DB (`--json`) |
 
-## Installation (osTicket Plus mit WhatsApp-Plugin)
+## Installation
 
-1. Ordner `faq-bot` nach `htdocs/include/faq-bot/` kopieren (ohne `data/`).
-2. `config.example.php` → `config.php` kopieren, `session_salt` setzen, Texte nach Wunsch anpassen.
-3. Ordner `apps/support/faqbot-data/` anlegen (außerhalb von htdocs) und für den PHP-Prozess beschreibbar machen.
-4. Das WhatsApp-Plugin ab Version 1.2.0 (`osticket-plugin/whatsapp/`) erkennt den Bot unter `include/faq-bot/` automatisch.
-5. Ausschalten: in `config.php` `'enabled' => false`. Der Webhook legt dann wie bisher sofort Tickets an.
+Der Bot ist Teil des WhatsApp-Plugins (Unterordner `faqbot/`), eine eigene Installation ist nicht nötig.
+
+1. In osTicket unter *Admin → Verwalten → Plugins → WhatsApp → Instanz* im Abschnitt **FAQ-Bot** den Haken
+   **FAQ-Bot aktiv** setzen. Dort auch: Link zum FAQ-Artikel, Synonyme, Ticket nach Fehltreffern.
+2. Arbeitsverzeichnis: `<osTicket>/../faqbot-data` (also außerhalb von htdocs), wird automatisch angelegt –
+   der PHP-Prozess muss dort schreiben dürfen.
+3. Texte oder Schwellenwerte anpassen: `config.local.php` neben `config.defaults.php` anlegen, z. B.
+   `<?php return ['threshold_answer' => 0.6, 'texts' => ['thanks' => 'Gern!']];`
+4. Ausschalten: Haken entfernen. Der Webhook legt dann wie bisher sofort Tickets an.
+
+Der Schlüssel für die Sitzungsdateien wird aus osTickets `SECRET_SALT` abgeleitet (oder `session_salt` in `config.local.php`).
+
+**Umstieg von der früheren getrennten Installation (`include/faq-bot/`):** Solange der Haken *FAQ-Bot aktiv* noch nie
+gespeichert wurde, gilt der Schalter `enabled` aus `include/faq-bot/config.php`; deren übrige Werte werden ebenfalls noch
+gelesen (unterhalb von `config.local.php`). Nach dem Setzen des Hakens eigene Werte (insbesondere `session_salt`, damit
+laufende Bot-Gespräche erhalten bleiben) nach `faqbot/config.local.php` übernehmen und `include/faq-bot/` löschen.
 
 Im Webhook nutzt der Bot die DB-Verbindung von osTicket, ein eigener DB-Benutzer ist nicht nötig.
 Freigegeben wird nur, was ein anonymer Besucher im Kundenportal sehen darf. Das sind veröffentlichte FAQ in öffentlichen
