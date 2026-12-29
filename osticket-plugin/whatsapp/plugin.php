@@ -7,19 +7,19 @@
  * - Agent replies are sent back via WhatsApp
  *
  * @package    osTicket-WhatsApp
- * @version    1.3.1
+ * @version    1.4.0
  * @author     Community
  * @license    MIT
  */
 
 return [
     'id'          => 'osticket:whatsapp',
-    'version'     => '1.3.1',
+    'version'     => '1.4.0',
     'name'        => 'WhatsApp Integration',
     'author'      => 'Community',
     'description' => 'Enables WhatsApp messaging integration with osTicket. '
                    . 'Automatically creates tickets from WhatsApp messages and '
                    . 'sends agent replies back to WhatsApp.',
-    'url'         => 'https://github.com/your-repo/osticket-whatsapp',
+    'url'         => 'https://github.com/FabulousGee/osticket-whatsapp',
     'plugin'      => 'class.WhatsAppPlugin.php:WhatsAppPlugin',
 ];

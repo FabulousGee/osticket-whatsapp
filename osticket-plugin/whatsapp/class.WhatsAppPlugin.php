@@ -10,11 +10,11 @@
  * @version 1.0.0
  */
 
-require_once 'config.php';
-require_once 'class.WhatsAppApi.php';
-require_once 'class.WhatsAppMapping.php';
-require_once 'class.WhatsAppConstants.php';
-require_once 'class.WhatsAppUtils.php';
+require_once __DIR__ . '/config.php';
+require_once __DIR__ . '/class.WhatsAppApi.php';
+require_once __DIR__ . '/class.WhatsAppMapping.php';
+require_once __DIR__ . '/class.WhatsAppConstants.php';
+require_once __DIR__ . '/class.WhatsAppUtils.php';
 
 class WhatsAppPlugin extends Plugin
 {
@@ -48,6 +48,7 @@ class WhatsAppPlugin extends Plugin
      * - model.updated: Status-Änderungen überwachen
      * - ticket.deleted: Mappings bereinigen bei Ticket-Löschung
      * - model.deleted: Fallback für Ticket-Löschung
+     * - api: Webhook-Adresse /api/http.php/whatsapp-webhook anmelden
      *
      * @return void
      */
@@ -69,6 +70,30 @@ class WhatsAppPlugin extends Plugin
         // Hook: Wenn ein Ticket gelöscht wird
         Signal::connect('ticket.deleted', [$this, 'onTicketDeleted']);
         Signal::connect('model.deleted', [$this, 'onModelDeleted']);
+
+        // Hook: Eigene Adresse in der osTicket-API
+        $instance = $this->_cachedConfig->getInstance();
+        Signal::connect('api', function ($dispatcher) use ($instance) {
+            $dispatcher->append(url_post('^/whatsapp-webhook$', [$this, 'onWebhook'], [[
+                'plugin_id' => $instance->getPluginId(),
+                'instance_id' => $instance->getId(),
+            ]]));
+        });
+    }
+
+    /**
+     * Nimmt Nachrichten des WhatsApp-Service über die osTicket-API entgegen
+     *
+     * Die Adresse ist mit dem Plugin automatisch erreichbar. Deshalb ist hier,
+     * anders als bei der kopierten Datei, ein Webhook Secret Pflicht.
+     *
+     * @param array $plugin IDs von Plugin und Instanz
+     * @return void
+     */
+    function onWebhook($plugin)
+    {
+        require_once __DIR__ . '/class.WhatsAppEndpoint.php';
+        WhatsAppEndpoint::run($plugin, true);
     }
 
     /**
@@ -423,16 +448,16 @@ class WhatsAppPlugin extends Plugin
     /**
      * Plugin-Installation
      *
-     * Wird bei der Installation des Plugins aufgerufen.
+     * osTicket ruft enable() beim Installieren im Admin-Panel auf.
      * Erstellt die notwendigen Datenbanktabellen.
      *
      * @return bool Erfolgsstatus
      */
-    function install()
+    function enable()
     {
         // Datenbanktabellen erstellen
         $this->createTables();
-        return parent::install();
+        return parent::enable();
     }
 
     /**

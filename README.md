@@ -2,7 +2,7 @@
 
 Bidirektionale WhatsApp-Integration fuer osTicket. Ermoeglicht es Kunden, Tickets via WhatsApp zu erstellen und Antworten direkt auf WhatsApp zu erhalten. Ein optionaler **FAQ-Bot** beantwortet haeufige Fragen vorab aus der osTicket-Wissensdatenbank.
 
-**Aktuelle Version: 1.3.1** – angepasst an osTicket 1.18.5 und PHP 8.5 (Schnittstellen gegen den Quelltext von 1.18.5 geprueft) (Aenderungen: [CHANGELOG.md](CHANGELOG.md))
+**Aktuelle Version: 1.4.0** – angepasst an osTicket 1.18.5 und PHP 8.5 (Schnittstellen gegen den Quelltext von 1.18.5 geprueft) (Aenderungen: [CHANGELOG.md](CHANGELOG.md))
 
 ## Inhaltsverzeichnis
 
@@ -84,13 +84,14 @@ Die Integration besteht aus zwei Komponenten:
 |-------|--------------|
 | `plugin.php` | Plugin-Manifest und Metadaten |
 | `class.WhatsAppPlugin.php` | Hauptklasse mit Event-Hooks |
+| `class.WhatsAppEndpoint.php` | Prueft Webhook-Anfragen (Secret, JSON) und reicht sie weiter |
 | `class.WhatsAppWebhook.php` | Webhook-Handler fuer eingehende Nachrichten |
 | `class.WhatsAppApi.php` | API-Client fuer den WhatsApp-Service |
 | `class.WhatsAppMapping.php` | Datenbank-Abstraktionsschicht |
 | `class.WhatsAppUtils.php` | Zentrale Utility-Funktionen |
 | `class.WhatsAppConstants.php` | Konstanten und Enums |
 | `config.php` | Plugin-Konfigurationsformular |
-| `whatsapp-webhook.php` | Webhook-Einstiegspunkt (wird nach `api/` kopiert) |
+| `whatsapp-webhook.php` | Webhook-Einstiegspunkt der manuellen Installation (wird nach `api/` kopiert) |
 | `install.sql` | Tabellen und Migrationen |
 | `faqbot/FaqBot.php` | FAQ-Bot: Dialoglogik, Uebergabe an Mitarbeiter |
 | `faqbot/FaqMatcher.php` | Suche (BM25, deutscher Stemmer, Tippfehler-Toleranz) |
@@ -135,7 +136,7 @@ Die Integration besteht aus zwei Komponenten:
 ### Schritt 1: Repository klonen
 
 ```bash
-git clone https://github.com/your-username/osticket-whatsapp.git
+git clone https://github.com/FabulousGee/osticket-whatsapp.git
 cd osticket-whatsapp
 ```
 
@@ -160,8 +161,11 @@ PORT=3000
 # Host (127.0.0.1 = nur lokal erreichbar)
 HOST=127.0.0.1
 
-# Webhook URL - deine osTicket Installation
-WEBHOOK_URL=https://support.deine-domain.de/api/whatsapp-webhook.php
+# Webhook URL - deine osTicket Installation (haengt von Schritt 3 ab)
+# Automatisch (.phar):
+WEBHOOK_URL=https://support.deine-domain.de/api/http.php/whatsapp-webhook
+# Manuell (Ordner):
+# WEBHOOK_URL=https://support.deine-domain.de/api/whatsapp-webhook.php
 
 # Webhook Secret (muss mit Plugin-Einstellung uebereinstimmen)
 WEBHOOK_SECRET=dein-geheimer-schluessel
@@ -172,6 +176,19 @@ LOG_LEVEL=info
 
 ### Schritt 3: osTicket Plugin installieren
 
+osTicket hat keinen Datei-Upload fuer Plugins. Die Dateien muessen deshalb einmal auf den Server. Der FAQ-Bot ist in
+beiden Varianten enthalten. Bitte nur **eine** Variante verwenden, nie beide gleichzeitig.
+
+#### Automatisch (.phar)
+
+1. `osticket-whatsapp.phar` aus den [Releases](https://github.com/FabulousGee/osticket-whatsapp/releases) laden und in `include/plugins/` ablegen.
+2. In der `.env` des Service `WEBHOOK_URL=https://support.deine-domain.de/api/http.php/whatsapp-webhook` setzen. Diese Adresse meldet das Plugin selbst an, es muss keine weitere Datei kopiert werden.
+3. Ein **Webhook Secret** ist hier Pflicht: ohne Secret in der Plugin-Konfiguration lehnt osTicket alle Nachrichten ab (403).
+
+Der Webserver muss Adressen hinter `api/http.php` an PHP weitergeben (PATH_INFO), wie es die osTicket-API ohnehin verlangt.
+
+#### Manuell (Ordner)
+
 ```bash
 # Plugin-Ordner kopieren (enthaelt auch den FAQ-Bot unter faqbot/)
 cp -r osticket-plugin/whatsapp /pfad/zu/osticket/include/plugins/
@@ -180,6 +197,8 @@ cp -r osticket-plugin/whatsapp /pfad/zu/osticket/include/plugins/
 cp osticket-plugin/whatsapp/whatsapp-webhook.php /pfad/zu/osticket/api/whatsapp-webhook.php
 ```
 
+In der `.env` des Service bleibt `WEBHOOK_URL=https://support.deine-domain.de/api/whatsapp-webhook.php`.
+
 ### Schritt 4: Plugin in osTicket aktivieren
 
 1. Melde dich im osTicket Admin-Panel an
@@ -187,14 +206,15 @@ cp osticket-plugin/whatsapp/whatsapp-webhook.php /pfad/zu/osticket/api/whatsapp-
 3. Klicke auf **Add New Plugin**
 4. Waehle **WhatsApp Integration** aus der Liste
 5. Klicke auf **Install**
-6. Aktiviere das Plugin
+6. Oeffne das Plugin, fuege eine **Instanz** hinzu und aktiviere sie
+7. Aktiviere in der Plugin-Liste das Plugin selbst
 
 **Hinweis:** Die Datenbank-Tabellen werden automatisch beim Plugin-Install erstellt.
 
 ### Schritt 5: Plugin konfigurieren
 
 1. Gehe zu **Admin Panel > Manage > Plugins**
-2. Klicke auf **WhatsApp Integration**
+2. Klicke auf **WhatsApp Integration** und oeffne die Instanz
 3. Konfiguriere die Einstellungen (siehe Abschnitt "Konfiguration")
 4. Optional: im Abschnitt **FAQ-Bot** den Haken **FAQ-Bot aktiv** setzen (siehe [FAQ-Bot](#faq-bot))
 
@@ -273,7 +293,7 @@ WhatsApp connected successfully
 | **Ticket nach Fehltreffern** | Nach so vielen Fragen ohne Treffer automatisch ein Ticket (0 = nie) | `0` |
 | **Synonyme** | Je Zeile `Wort des Nutzers = Wort in den FAQ`, ergaenzt die Standardliste | – |
 
-Texte und Trefferschwellen: `faqbot/config.local.php` (gleicher Aufbau wie `faqbot/config.defaults.php`, nur die geaenderten Schluessel; bleibt bei Updates erhalten).
+Texte und Trefferschwellen: `include/faqbot.config.local.php` im osTicket-Verzeichnis (gleicher Aufbau wie `faqbot/config.defaults.php`, nur die geaenderten Schluessel). Die Datei gilt fuer beide Installationsarten und bleibt bei Updates erhalten. Bei der manuellen Installation wird auch `faqbot/config.local.php` im Plugin-Ordner weiter gelesen.
 
 ---
 
@@ -455,7 +475,8 @@ curl -X POST http://127.0.0.1:3000/send \
 
 **Endpoint:**
 ```
-POST /api/whatsapp-webhook.php
+POST /api/http.php/whatsapp-webhook     (vom Plugin angemeldet, Secret Pflicht)
+POST /api/whatsapp-webhook.php          (nur mit kopierter Datei, manuelle Installation)
 ```
 
 **Authentifizierung:**
@@ -524,9 +545,11 @@ Protokolliert alle Nachrichten fuer Audit-Zwecke.
 
 Mappings deren Tickets geloescht wurden koennen bereinigt werden:
 
+Bei manueller Installation geht auch `/api/whatsapp-webhook.php`.
+
 **Per HTTP-Request:**
 ```bash
-curl -X POST https://your-domain.com/api/whatsapp-webhook.php \
+curl -X POST https://your-domain.com/api/http.php/whatsapp-webhook \
   -H "Content-Type: application/json" \
   -H "X-Webhook-Secret: YOUR_SECRET" \
   -d '{"event": "maintenance.cleanup"}'
@@ -534,7 +557,7 @@ curl -X POST https://your-domain.com/api/whatsapp-webhook.php \
 
 **Per Cron-Job (taeglich):**
 ```bash
-0 2 * * * curl -X POST https://your-domain.com/api/whatsapp-webhook.php \
+0 2 * * * curl -X POST https://your-domain.com/api/http.php/whatsapp-webhook \
   -H "Content-Type: application/json" \
   -H "X-Webhook-Secret: YOUR_SECRET" \
   -d '{"event": "maintenance.cleanup"}' >> /var/log/whatsapp-cleanup.log 2>&1
@@ -551,13 +574,28 @@ pm2 restart whatsapp-osticket
 
 ### Plugin aktualisieren
 
+**Automatisch (.phar):** `osticket-whatsapp.phar` in `include/plugins/` ersetzen und PHP neu starten.
+
+**Manuell (Ordner):**
+
 ```bash
-# eigene Bot-Werte sichern (falls vorhanden)
-cp /pfad/zu/osticket/include/plugins/whatsapp/faqbot/config.local.php /tmp/
+# ueberschreibt nur mitgelieferte Dateien, eine eigene faqbot/config.local.php bleibt
 cp -r osticket-plugin/whatsapp/* /pfad/zu/osticket/include/plugins/whatsapp/
 cp osticket-plugin/whatsapp/whatsapp-webhook.php /pfad/zu/osticket/api/whatsapp-webhook.php
-cp /tmp/config.local.php /pfad/zu/osticket/include/plugins/whatsapp/faqbot/
 ```
+
+### Von Ordner auf .phar umsteigen
+
+Nicht noetig, der Ordner funktioniert weiter. Wer umsteigen will, sichert vorher die Datenbank und behaelt so die Einstellungen:
+
+1. Eigene Bot-Werte aus `include/plugins/whatsapp/faqbot/config.local.php` nach `include/faqbot.config.local.php` verschieben.
+2. `osticket-whatsapp.phar` nach `include/plugins/` kopieren und den Eintrag umstellen (Tabellen-Praefix anpassen):
+   ```sql
+   UPDATE ost_plugin SET install_path = 'plugins/osticket-whatsapp.phar', isphar = 1
+   WHERE install_path = 'plugins/whatsapp';
+   ```
+3. Den Ordner `include/plugins/whatsapp` entfernen.
+4. Webhook Secret setzen, `WEBHOOK_URL` auf `/api/http.php/whatsapp-webhook` aendern, Service neu starten und die alte `api/whatsapp-webhook.php` loeschen.
 
 Beim Update von einer Version vor 1.2.1: die Migration am Ende von `install.sql` (Status `unlinked`) einmalig ausfuehren.
 
@@ -586,7 +624,9 @@ tail -f /var/log/php-fpm/error.log | grep "WhatsApp Plugin"
 - Bei dauerhaften Problemen: Loesche den `auth_info` Ordner und scanne erneut
 
 #### Webhook wird nicht empfangen
-- Pruefe die Webhook-URL in der `.env`
+- Pruefe die Webhook-URL in der `.env` (je nach Installationsart, siehe Schritt 3)
+- Antwort 403: In der Plugin-Konfiguration fehlt das Webhook Secret
+- Antwort 503: Plugin oder Instanz ist nicht aktiviert
 - Stelle sicher, dass die URL von aussen erreichbar ist
 - Pruefe das Webhook-Secret in beiden Konfigurationen
 - Sieh in den osTicket/PHP Logs nach Fehlern

@@ -26,14 +26,21 @@ class FaqBot
 {
     /**
      * Konfiguration laden, jede Stufe überschreibt die vorige:
-     * config.defaults.php < $base < config.local.php (falls vorhanden) < $overrides (Plugin-Einstellungen).
+     * config.defaults.php < $base < config.local.php (falls vorhanden) < include/faqbot.config.local.php
+     * (falls vorhanden, für die Installation als .phar) < $overrides (Plugin-Einstellungen).
      */
     public static function loadConfig(array $overrides = [], array $base = []): array
     {
         $cfg = array_replace_recursive(require __DIR__ . '/config.defaults.php', $base);
-        if (is_file(__DIR__ . '/config.local.php')) {
-            $local = require __DIR__ . '/config.local.php';
-            if (is_array($local)) { $cfg = array_replace_recursive($cfg, $local); }
+        $files = [__DIR__ . '/config.local.php'];
+        if (defined('INCLUDE_DIR')) {
+            $files[] = INCLUDE_DIR . 'faqbot.config.local.php';
+        }
+        foreach ($files as $file) {
+            if (is_file($file)) {
+                $local = require $file;
+                if (is_array($local)) { $cfg = array_replace_recursive($cfg, $local); }
+            }
         }
         return array_replace_recursive($cfg, $overrides);
     }

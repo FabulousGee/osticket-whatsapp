@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - 2026-12-29
+
+### Added
+- Installation als einzelne Datei `osticket-whatsapp.phar` (inkl. FAQ-Bot), gebaut mit `build-phar.php`.
+- Webhook-Adresse `/api/http.php/whatsapp-webhook`, die das Plugin selbst anmeldet. Ein Webhook Secret ist dort Pflicht.
+  Die kopierte Datei `api/whatsapp-webhook.php` funktioniert weiter.
+- Eigene Werte des FAQ-Bots in `include/faqbot.config.local.php`, unabhängig von der Installationsart.
+
+### Changed
+- `api/whatsapp-webhook.php` erkennt, ob das Plugin als Ordner oder als `.phar` installiert ist, und verlangt ein
+  aktiviertes Plugin (sonst 503).
+
+### Fixed
+- Die Datenbank-Tabellen werden jetzt bei der Installation im Admin-Panel tatsächlich angelegt (osTicket ab 1.17).
+- Möglicher Abbruch von osTicket beim Start, wenn die Hilfethemen für die Plugin-Einstellungen geladen werden.
+
 ## [1.3.1] - 2026-12-21
 
 ### Geändert

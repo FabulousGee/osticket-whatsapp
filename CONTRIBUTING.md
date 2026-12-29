@@ -87,8 +87,11 @@ osticket-whatsapp/
 |       |-- class.WhatsAppApi.php
 |       |-- class.WhatsAppMapping.php
 |       |-- class.WhatsAppWebhook.php
-|       |-- whatsapp-webhook.php # Webhook-Endpunkt
+|       |-- class.WhatsAppEndpoint.php
+|       |-- whatsapp-webhook.php # Webhook-Endpunkt (manuelle Installation)
 |       |-- install.sql         # DB-Schema
+|
+|-- build-phar.php              # Baut dist/osticket-whatsapp.phar
 ```
 
 ## Pull Request Checkliste
@@ -105,7 +108,7 @@ osticket-whatsapp/
 ### Setup
 ```bash
 # Repository klonen
-git clone https://github.com/your-username/osticket-whatsapp.git
+git clone https://github.com/FabulousGee/osticket-whatsapp.git
 
 # Dependencies installieren
 cd whatsapp-service

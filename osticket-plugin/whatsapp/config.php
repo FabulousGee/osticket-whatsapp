@@ -440,7 +440,10 @@ class WhatsAppPluginConfig extends PluginConfig
         $choices = [0 => '-- Standard verwenden --'];
 
         if (class_exists('Topic')) {
-            $topics = Topic::getHelpTopics(false, Topic::DISPLAY_DISABLED);
+            // Beim Plugin-Start gibt es $cfg noch nicht. Die Übersetzung der Namen braucht es
+            // und würde osTicket sonst komplett abbrechen lassen.
+            $localize = !empty($GLOBALS['cfg']);
+            $topics = Topic::getHelpTopics(false, Topic::DISPLAY_DISABLED, $localize);
             foreach ($topics as $id => $name) {
                 $choices[$id] = $name;
             }
