@@ -18,10 +18,9 @@ class WhatsAppEndpoint
      * Verarbeitet die aktuelle HTTP-Anfrage und beendet das Skript
      *
      * @param array $plugin Array mit plugin_id und instance_id
-     * @param bool $requireSecret true = ohne hinterlegtes Webhook Secret ablehnen
      * @return void
      */
-    public static function run($plugin, $requireSecret)
+    public static function run($plugin)
     {
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
             self::respond(405, ['error' => 'Method not allowed']);
@@ -31,10 +30,10 @@ class WhatsAppEndpoint
 
         $provided = $_SERVER['HTTP_X_WEBHOOK_SECRET'] ?? '';
         $expected = (string) $config->get('webhook_secret');
-        if ($expected === '' && $requireSecret) {
+        if ($expected === '') {
             self::respond(403, ['error' => 'Webhook secret not configured']);
         }
-        if ($expected !== '' && !hash_equals($expected, $provided)) {
+        if (!hash_equals($expected, $provided)) {
             self::respond(401, ['error' => 'Invalid webhook secret']);
         }
 

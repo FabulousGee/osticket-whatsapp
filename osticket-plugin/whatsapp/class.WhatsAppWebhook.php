@@ -77,6 +77,11 @@ class WhatsAppWebhook
      */
     public function handle($payload)
     {
+        // Ältere Kopien von api/whatsapp-webhook.php prüfen das Secret nur, wenn eins gesetzt ist
+        if ((string) $this->config->get('webhook_secret') === '') {
+            return ['success' => false, 'error' => 'Webhook secret not configured'];
+        }
+
         if (!isset($payload['event'])) {
             return ['success' => false, 'error' => 'Missing event'];
         }
@@ -370,6 +375,30 @@ class WhatsAppWebhook
     }
 
     /**
+     * Entfernt einen Anhang, dessen Dateityp in den Einstellungen nicht erlaubt ist
+     *
+     * Die Nachricht selbst kommt trotzdem ins Ticket, mit einem Hinweis auf die Datei.
+     *
+     * @param array $data Nachrichtendaten
+     * @return array Nachrichtendaten, ggf. ohne 'media'
+     */
+    private function filterAttachment($data)
+    {
+        $filename = $data['media']['filename'] ?? 'attachment';
+        if (empty($data['media']) || WhatsAppUtils::isAttachmentAllowed($filename, $this->config)) {
+            return $data;
+        }
+
+        unset($data['media']);
+        $data['text'] = trim(($data['text'] ?? '') . "\n\n[Datei nicht übernommen, Dateityp nicht erlaubt]");
+
+        $template = $this->config->get('attachment_blocked_message')
+            ?: 'Ihre Datei konnte nicht übernommen werden, dieser Dateityp ist nicht erlaubt.';
+        $this->api->sendMessage($data['phone'], $this->replaceVariables($template));
+        return $data;
+    }
+
+    /**
      * Erstellt ein osTicket-Attachment-Array aus Webhook-Media-Daten
      *
      * Konvertiert das Media-Objekt vom Webhook (base64-kodiert)
@@ -598,18 +627,11 @@ class WhatsAppWebhook
             }
         }
 
-        // 2. Tickets von Usern mit dieser Telefonnummer (Email/Web-Tickets)
-        // Exakter Match statt LIKE '%…%' (kein Cross-Customer-Treffer).
-        $phoneCondition = WhatsAppUtils::phoneMatchSql('c.phone', $phone);
-        $sql = "SELECT DISTINCT u.id as user_id
-                FROM `{$prefix}user` u
-                JOIN `{$prefix}user__cdata` c ON u.id = c.user_id
-                WHERE {$phoneCondition}";
-
-        $userResult = db_query($sql);
+        // 2. Tickets des Kunden, dem ein Mitarbeiter diese Nummer zugeordnet hat
         $userIds = [];
-        while ($row = db_fetch_array($userResult)) {
-            $userIds[] = (int) $row['user_id'];
+        $approved = WhatsAppPhoneLink::approvedUser($phone);
+        if ($approved) {
+            $userIds[] = $approved->getId();
         }
 
         // Auch User mit generierter WhatsApp-Email finden
@@ -664,8 +686,10 @@ class WhatsAppWebhook
      *
      * Prueft verschiedene Kriterien:
      * - Existierendes WhatsApp-Mapping mit gleicher Telefonnummer
-     * - Ticket-Eigentuemer hat gleiche Telefonnummer
-     * - User mit dieser Telefonnummer ist Eigentuemer des Tickets
+     * - Ticket gehoert dem automatisch angelegten Benutzer dieser Nummer
+     * - Ein Mitarbeiter hat die Nummer dem Ticket-Eigentuemer zugeordnet
+     *
+     * Die Rufnummer im Kundenprofil allein reicht nicht, sie ist frei eintragbar.
      *
      * @param Ticket $ticket Das zu pruefende Ticket
      * @param string $phone Telefonnummer des Anfragenden
@@ -674,7 +698,6 @@ class WhatsAppWebhook
     private function verifyTicketAccess($ticket, $phone)
     {
         $cleanPhone = preg_replace('/\D/', '', $phone);
-        $prefix = TABLE_PREFIX;
 
         // 1. Pruefen ob WhatsApp-Mapping mit gleicher Telefonnummer existiert
         $existingMapping = WhatsAppMapping::findByTicketId($ticket->getId());
@@ -685,39 +708,16 @@ class WhatsAppWebhook
             }
         }
 
-        // 2. Pruefen ob Ticket-Eigentuemer diese Telefonnummer hat
+        // 2. Ticket-Eigentuemer: eigener WhatsApp-Benutzer oder freigegebener Kunde
         $user = $ticket->getUser();
-        if ($user) {
-            $userPhone = $user->getPhone() ?: '';
-            // Exakter Vergleich (E.164/national-tolerant), KEIN Substring –
-            // sonst bekäme die kürzere Nummer Zugriff auf fremde Tickets.
-            if (WhatsAppUtils::phonesMatch($userPhone, $phone)) {
-                return true;
-            }
-
-            // Pruefen ob User-Email die WhatsApp-generierte Email ist
-            $whatsappEmail = "whatsapp+{$cleanPhone}@tickets.local";
-            if (strcasecmp($user->getEmail(), $whatsappEmail) === 0) {
-                return true;
-            }
+        if (!$user) {
+            return false;
         }
-
-        // 3. Pruefen ob ein User mit dieser Telefonnummer das Ticket besitzt
-        $phoneCondition = WhatsAppUtils::phoneMatchSql('c.phone', $phone);
-        $sql = "SELECT u.id
-                FROM `{$prefix}user` u
-                JOIN `{$prefix}user__cdata` c ON u.id = c.user_id
-                JOIN `{$prefix}ticket` t ON t.user_id = u.id
-                WHERE t.ticket_id = " . (int) $ticket->getId() . "
-                AND {$phoneCondition}
-                LIMIT 1";
-
-        $result = db_query($sql);
-        if (db_fetch_array($result)) {
+        if (strcasecmp($user->getEmail(), "whatsapp+{$cleanPhone}@tickets.local") === 0) {
             return true;
         }
-
-        return false;
+        $approved = WhatsAppPhoneLink::approvedUser($phone);
+        return $approved && (int) $approved->getId() === (int) $user->getId();
     }
 
     /**
@@ -1441,6 +1441,9 @@ class WhatsAppWebhook
         // Email aus Telefonnummer generieren (osTicket erfordert Email)
         $email = "whatsapp+{$phone}@tickets.local";
 
+        $data = $this->filterAttachment($data);
+        $text = $data['text'];
+
         // User suchen oder erstellen
         $user = $this->getOrCreateUser($email, $name, $phone);
         if (!$user) {
@@ -1520,6 +1523,8 @@ class WhatsAppWebhook
             'user_id' => $user->getId(),
         ]);
 
+        $this->requestPhoneApproval($ticket, $phone);
+
         // Eingehende Nachricht protokollieren
         if ($mappingId) {
             WhatsAppMapping::logMessage($mappingId, [
@@ -1572,6 +1577,9 @@ class WhatsAppWebhook
             WhatsAppMapping::updateStatus($mapping['id'], 'closed');
             return $this->createTicket($data);
         }
+
+        $data = $this->filterAttachment($data);
+        $text = $data['text'];
 
         // Nachricht als Thread-Eintrag hinzufügen
         // User fuer die Nachricht ermitteln
@@ -1637,9 +1645,8 @@ class WhatsAppWebhook
     /**
      * Sucht oder erstellt einen osTicket-User anhand der Telefonnummer
      *
-     * Sucht zuerst nach einem bestehenden User mit passender Telefonnummer,
-     * dann nach der generierten Email, und erstellt einen neuen User falls
-     * keiner gefunden wird.
+     * Nimmt den Kunden, dem ein Mitarbeiter diese Nummer zugeordnet hat, sonst den
+     * Benutzer mit der generierten Email. Gibt es beide nicht, wird er angelegt.
      *
      * @param string $email Generierte Email-Adresse
      * @param string $name Name des Kunden
@@ -1648,30 +1655,10 @@ class WhatsAppWebhook
      */
     private function getOrCreateUser($email, $name, $phone)
     {
-        // Telefonnummer bereinigen
         $cleanPhone = preg_replace('/\D/', '', $phone);
 
-        // Verschiedene Formatvarianten zum Suchen
-        $phoneVariations = [
-            '+' . $cleanPhone,
-            $cleanPhone,
-            '+' . substr($cleanPhone, 0, 2) . substr($cleanPhone, 2),
-        ];
-
-        // Bestehenden User per Telefonnummer suchen
-        $user = null;
-
-        foreach ($phoneVariations as $phoneFormat) {
-            $user = $this->findUserByPhone($phoneFormat);
-            if ($user) {
-                break;
-            }
-        }
-
-        if (!$user) {
-            // Auch per generierter Email suchen (Abwärtskompatibilität)
-            $user = User::lookupByEmail($email);
-        }
+        // Freigegebener Kunde, sonst der eigene WhatsApp-Benutzer dieser Nummer
+        $user = WhatsAppPhoneLink::approvedUser($phone) ?: User::lookupByEmail($email);
 
         if (!$user) {
             // Neuen User mit Telefonnummer erstellen
@@ -1693,37 +1680,21 @@ class WhatsAppWebhook
     }
 
     /**
-     * Sucht einen User anhand der Telefonnummer in der osTicket-Datenbank
+     * Bittet per interner Notiz um Prüfung, wenn die Nummer in einem Kundenprofil steht
      *
-     * @param string $phone Telefonnummer (verschiedene Formate möglich)
-     * @return User|null User-Objekt oder null wenn nicht gefunden
+     * @param Ticket $ticket Neues Ticket
+     * @param string $phone WhatsApp-Nummer
+     * @return void
      */
-    private function findUserByPhone($phone)
+    private function requestPhoneApproval($ticket, $phone)
     {
-        if (empty($phone)) {
-            return null;
+        if (WhatsAppPhoneLink::approvedUser($phone) || WhatsAppPhoneLink::isRejected($phone)
+            || !WhatsAppPhoneLink::candidates($phone)) {
+            return;
         }
-
-        $prefix = TABLE_PREFIX;
-
-        // Exakter Telefonnummer-Match (keine Sub-String-Treffer, die fremde
-        // Kunden erwischen könnten) – siehe WhatsAppUtils::phoneMatchSql.
-        $phoneCondition = WhatsAppUtils::phoneMatchSql('c.phone', $phone);
-
-        // In user__cdata Tabelle suchen wo Telefonnummern gespeichert sind
-        $sql = "SELECT u.* FROM `{$prefix}user` u
-                JOIN `{$prefix}user__cdata` c ON u.id = c.user_id
-                WHERE {$phoneCondition}
-                LIMIT 1";
-
-        $result = db_query($sql);
-        $row = db_fetch_array($result);
-
-        if ($row && isset($row['id'])) {
-            return User::lookup($row['id']);
-        }
-
-        return null;
+        $ticket->logNote('WhatsApp-Nummer prüfen',
+            'Diese WhatsApp-Nummer steht in einem Kundenprofil. Gehört sie wirklich dieser Person, bitte einmalig '
+            . 'über das Zahnrad-Menü des Tickets unter <b>WhatsApp-Nummer zuordnen</b> freigeben.', 'WhatsApp', false);
     }
 
     /**
@@ -1895,24 +1866,18 @@ class WhatsAppWebhook
     /**
      * Verarbeitet Wartungs-Cleanup-Requests
      *
-     * Bereinigt verwaiste Mappings (Tickets die gelöscht wurden).
+     * Löscht WhatsApp-Daten zu Tickets, die es nicht mehr gibt.
      *
      * @return array Response mit Cleanup-Statistiken
      */
     private function handleCleanup()
     {
-        $stats = WhatsAppMapping::cleanupOrphaned();
+        $deleted = WhatsAppMapping::deleteOrphaned();
 
         return [
             'success' => true,
             'action' => 'cleanup',
-            'stats' => $stats,
-            'message' => sprintf(
-                'Cleanup complete: %d checked, %d cleaned, %d errors',
-                $stats['checked'],
-                $stats['cleaned'],
-                $stats['errors']
-            ),
+            'deleted' => $deleted,
         ];
     }
 }

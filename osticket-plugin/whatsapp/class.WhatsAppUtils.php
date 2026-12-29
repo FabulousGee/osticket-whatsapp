@@ -101,70 +101,108 @@ class WhatsAppUtils
     }
 
     /**
-     * Bereinigt und normalisiert Telefonnummern
+     * Prüft, ob eine Nummer aus dem Kundenprofil die gegebene WhatsApp-Nummer meint
      *
-     * Entfernt alle Nicht-Ziffern und fügt bei deutschen Nummern
-     * den Ländercode hinzu falls fehlend.
+     * WhatsApp liefert Nummern immer mit Ländervorwahl, sie werden nicht umgedeutet.
+     * Nur die frei geschriebene Profilnummer wird gelesen: "+49 …", "0049 …",
+     * "0157 …" und "157 …" (deutsche Mobilnummer ohne führende 0).
      *
-     * @param string $phone Telefonnummer in beliebigem Format
-     * @return string Bereinigte Telefonnummer (nur Ziffern mit Ländercode)
+     * @param string $profile Nummer aus dem Kundenprofil
+     * @param string $phone WhatsApp-Nummer
+     * @return bool
      */
-    public static function normalizePhone($phone)
+    public static function profilePhoneMatches($profile, $phone)
     {
-        // Nur Ziffern behalten
-        $cleaned = preg_replace('/\D/', '', $phone);
-
-        // Leere oder zu kurze Nummern
-        if (strlen($cleaned) < WhatsAppConstants::MIN_PHONE_LENGTH) {
-            return $cleaned;
+        $profile = trim((string) $profile);
+        $digits = preg_replace('/\D/', '', $profile);
+        $phone = preg_replace('/\D/', '', (string) $phone);
+        if (strlen($digits) < WhatsAppConstants::MIN_PHONE_LENGTH || $phone === '') {
+            return false;
         }
 
-        // Deutsche Nummer ohne Ländercode?
-        if (strlen($cleaned) >= 10 && strlen($cleaned) <= 12) {
-            // Nummer beginnt mit 0 (lokale deutsche Nummer)
-            if (substr($cleaned, 0, 1) === '0') {
-                $cleaned = '49' . substr($cleaned, 1);
-            }
-            // Nummer beginnt mit deutscher Vorwahl ohne 49
-            elseif (preg_match('/^1[5-7]\d/', $cleaned)) {
-                $cleaned = '49' . $cleaned;
-            }
+        $cc = WhatsAppConstants::GERMAN_COUNTRY_CODE;
+        $international = $profile[0] === '+';
+        if (!$international && strpos($digits, '00') === 0) {
+            $digits = substr($digits, 2);
+            $international = true;
         }
 
-        return $cleaned;
+        $readings = [$digits];
+        if (!$international) {
+            if ($digits[0] === '0') {
+                $readings = [$cc . substr($digits, 1)];
+            } elseif (preg_match('/^1[5-7]\d{8,9}$/', $digits)) {
+                $readings[] = $cc . $digits;
+            }
+        }
+        // "+49 (0) 157 …"
+        if (strpos($digits, $cc . '0') === 0) {
+            $readings[] = $cc . substr($digits, strlen($cc) + 1);
+        }
+
+        return in_array($phone, $readings, true);
     }
 
     /**
-     * Liefert die plausiblen Schreibweisen einer Telefonnummer
+     * Mögliche Schreibweisen einer WhatsApp-Nummer in Kundenprofilen (nur Ziffern)
      *
-     * Erzeugt aus einer Nummer die normalisierte E.164-Form (nur Ziffern) und
-     * – bei deutschen Nummern – zusätzlich die nationalen Schreibweisen
-     * (mit/ohne führende 0). So matchen wir Bestands-User, deren Nummer
-     * national gespeichert ist, ohne auf unsichere Substring-Vergleiche
-     * (`LIKE %…%`) zurückzufallen, die fremde Kunden treffen können.
+     * Dient nur zur Vorauswahl per SQL, entscheidend ist profilePhoneMatches().
      *
-     * @param string $phone Telefonnummer in beliebigem Format
-     * @return array Liste eindeutiger Ziffern-Varianten (kann leer sein)
+     * @param string $phone WhatsApp-Nummer
+     * @return array
      */
-    public static function phoneMatchVariants($phone)
+    private static function phoneMatchVariants($phone)
     {
-        $normalized = self::normalizePhone($phone);
-
-        if ($normalized === '') {
+        $digits = preg_replace('/\D/', '', (string) $phone);
+        if ($digits === '') {
             return [];
         }
 
-        $variants = [$normalized];
-
-        // Deutsche Nummer: nationale Schreibweisen ergänzen
+        $variants = [$digits, '00' . $digits];
         $cc = WhatsAppConstants::GERMAN_COUNTRY_CODE;
-        if (strpos($normalized, $cc) === 0 && strlen($normalized) > strlen($cc)) {
-            $national = substr($normalized, strlen($cc));
-            $variants[] = $national;        // z.B. 15112345678
-            $variants[] = '0' . $national;  // z.B. 015112345678
+        if (strpos($digits, $cc) === 0 && strlen($digits) > strlen($cc)) {
+            $national = substr($digits, strlen($cc));
+            array_push($variants, $national, '0' . $national, $cc . '0' . $national, '00' . $cc . '0' . $national);
         }
+        return $variants;
+    }
 
-        return array_values(array_unique(array_filter($variants, 'strlen')));
+    /**
+     * Ist das die Adresse eines automatisch angelegten WhatsApp-Benutzers?
+     *
+     * @param string $email
+     * @return bool
+     */
+    public static function isGeneratedEmail($email)
+    {
+        return (bool) preg_match('/^' . preg_quote(WhatsAppConstants::EMAIL_PREFIX, '/') . '\d+@'
+            . preg_quote(WhatsAppConstants::EMAIL_DOMAIN, '/') . '$/iD', (string) $email);
+    }
+
+    /**
+     * Darf diese Datei laut Plugin-Einstellungen ins Ticket?
+     *
+     * Beide Listen leer = alles erlaubt. Gesperrte Endungen haben Vorrang.
+     *
+     * @param string $filename Dateiname
+     * @param PluginConfig $config Plugin-Konfiguration
+     * @return bool
+     */
+    public static function isAttachmentAllowed($filename, $config)
+    {
+        $extension = strtolower(pathinfo(rtrim((string) $filename, " .\t\r\n\0"), PATHINFO_EXTENSION));
+        $list = function ($key) use ($config) {
+            $items = preg_split('/[\s,;]+/', strtolower((string) $config->get($key)), -1, PREG_SPLIT_NO_EMPTY);
+            return array_filter(array_map(function ($item) {
+                return ltrim($item, '*.');
+            }, $items), 'strlen');
+        };
+
+        if (in_array($extension, $list('attachment_blacklist'), true)) {
+            return false;
+        }
+        $allowed = $list('attachment_whitelist');
+        return !$allowed || in_array($extension, $allowed, true);
     }
 
     /**
@@ -197,47 +235,6 @@ class WhatsAppUtils
         $inList = implode(', ', array_map('db_input', $variants));
 
         return "{$stripped} IN ({$inList})";
-    }
-
-    /**
-     * Prüft, ob zwei Telefonnummern dieselbe Nummer bezeichnen
-     *
-     * Vergleicht die Varianten-Mengen beider Nummern – robust gegen
-     * E.164- vs. nationale Schreibweise, aber ohne Substring-Treffer.
-     *
-     * @param string $a Erste Telefonnummer
-     * @param string $b Zweite Telefonnummer
-     * @return bool True bei exakter Übereinstimmung
-     */
-    public static function phonesMatch($a, $b)
-    {
-        $va = self::phoneMatchVariants($a);
-        $vb = self::phoneMatchVariants($b);
-
-        if (empty($va) || empty($vb)) {
-            return false;
-        }
-
-        return !empty(array_intersect($va, $vb));
-    }
-
-    /**
-     * Formatiert eine Telefonnummer für die Anzeige
-     *
-     * @param string $phone Telefonnummer (bereinigt)
-     * @return string Formatierte Telefonnummer
-     */
-    public static function formatPhoneForDisplay($phone)
-    {
-        $cleaned = self::normalizePhone($phone);
-
-        // Deutsche Nummer formatieren
-        if (substr($cleaned, 0, 2) === '49' && strlen($cleaned) >= 12) {
-            return '+49 ' . substr($cleaned, 2, 3) . ' ' . substr($cleaned, 5);
-        }
-
-        // Allgemein: mit + Prefix
-        return '+' . $cleaned;
     }
 
     /**

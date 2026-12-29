@@ -23,9 +23,10 @@ if (-not (Test-Path $LogDir)) {
     New-Item -ItemType Directory -Path $LogDir | Out-Null
 }
 
-# Log-Datei mit Datum
+# Wrapper-Log mit Datum (getrennt vom App-Tageslog whatsapp-service-*.log,
+# das von src/logger.js direkt geschrieben wird).
 $Date = Get-Date -Format "yyyy-MM-dd"
-$LogFile = Join-Path $LogDir "whatsapp-service-$Date.log"
+$LogFile = Join-Path $LogDir "wrapper-$Date.log"
 
 # Funktion zum Loggen
 function Write-Log {

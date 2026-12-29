@@ -55,8 +55,8 @@ class WhatsAppPluginConfig extends PluginConfig
             ]),
 
             'api_key' => new TextboxField([
-                'label' => 'API Key (optional)',
-                'hint' => 'API-Schlüssel für sichere Kommunikation mit dem Service',
+                'label' => 'API Key',
+                'hint' => 'Gleicher Wert wie API_KEY in der .env des WhatsApp-Service. Ohne ihn lehnt der Service ab Version 1.5.0 alle Nachrichten ab.',
                 'configuration' => [
                     'size' => 60,
                     'length' => 256,
@@ -72,7 +72,8 @@ class WhatsAppPluginConfig extends PluginConfig
 
             'webhook_secret' => new TextboxField([
                 'label' => 'Webhook Secret',
-                'hint' => 'Geheimer Schlüssel zur Authentifizierung eingehender Webhooks',
+                'hint' => 'Pflicht. Gleicher Wert wie WEBHOOK_SECRET in der .env des WhatsApp-Service. Ohne Secret werden keine Nachrichten angenommen.',
+                'required' => true,
                 'default' => '',
                 'configuration' => [
                     'size' => 60,
@@ -115,6 +116,34 @@ class WhatsAppPluginConfig extends PluginConfig
                 'label' => 'Automatische Bestätigung',
                 'hint' => 'Sendet eine Bestätigung wenn ein neues Ticket erstellt wird',
                 'default' => true,
+            ]),
+
+            // ==========================================
+            // ANHÄNGE
+            // ==========================================
+            'attachment_settings' => new SectionBreakField([
+                'label' => 'Anhänge',
+                'hint' => 'Beide Listen leer = alle Dateitypen erlaubt. Endungen mit Komma, Leerzeichen oder Zeilenumbruch trennen, z. B. pdf, jpg, png.',
+            ]),
+
+            'attachment_whitelist' => new TextareaField([
+                'label' => 'Whitelist (nur diese erlauben)',
+                'hint' => 'Ist hier etwas eingetragen, werden nur Dateien mit diesen Endungen übernommen.',
+                'configuration' => [
+                    'rows' => 3,
+                    'cols' => 60,
+                    'html' => false,
+                ],
+            ]),
+
+            'attachment_blacklist' => new TextareaField([
+                'label' => 'Blacklist (diese sperren)',
+                'hint' => 'Dateien mit diesen Endungen werden nie übernommen, auch wenn sie in der Whitelist stehen.',
+                'configuration' => [
+                    'rows' => 3,
+                    'cols' => 60,
+                    'html' => false,
+                ],
             ]),
 
             // ==========================================
@@ -331,6 +360,16 @@ class WhatsAppPluginConfig extends PluginConfig
                 'default' => "Dateien (Bilder, Dokumente, Videos) können leider nicht via WhatsApp eingereicht werden.\n\nBitte senden Sie Ihre Datei per Email an:\n{support_email}\n\nOder klicken Sie hier:\n{email_link}\n\nIhre Ticketnummer #{ticket_number} wird automatisch zugeordnet.",
                 'configuration' => [
                     'rows' => 6,
+                    'cols' => 60,
+                ],
+            ]),
+
+            'attachment_blocked_message' => new TextareaField([
+                'label' => 'Antwort bei gesperrtem Dateityp',
+                'hint' => self::VARIABLES_HINT,
+                'default' => 'Ihre Datei konnte nicht übernommen werden, dieser Dateityp ist nicht erlaubt.',
+                'configuration' => [
+                    'rows' => 3,
                     'cols' => 60,
                 ],
             ]),

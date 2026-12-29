@@ -15,6 +15,7 @@ require_once __DIR__ . '/class.WhatsAppApi.php';
 require_once __DIR__ . '/class.WhatsAppMapping.php';
 require_once __DIR__ . '/class.WhatsAppConstants.php';
 require_once __DIR__ . '/class.WhatsAppUtils.php';
+require_once __DIR__ . '/class.WhatsAppPhoneLink.php';
 
 class WhatsAppPlugin extends Plugin
 {
@@ -24,6 +25,9 @@ class WhatsAppPlugin extends Plugin
      * @var string
      */
     var $config_class = 'WhatsAppPluginConfig';
+
+    /** Bei neuen Tabellen erhöhen */
+    const SCHEMA_VERSION = '1.5.0';
 
     /**
      * Gecachte Plugin-Konfiguration
@@ -48,6 +52,8 @@ class WhatsAppPlugin extends Plugin
      * - model.updated: Status-Änderungen überwachen
      * - ticket.deleted: Mappings bereinigen bei Ticket-Löschung
      * - model.deleted: Fallback für Ticket-Löschung
+     * - cron: WhatsApp-Daten gelöschter Tickets entfernen
+     * - ticket.view.more, ajax.scp: Dialog "WhatsApp-Nummer zuordnen" im Ticket
      * - api: Webhook-Adresse /api/http.php/whatsapp-webhook anmelden
      *
      * @return void
@@ -57,6 +63,12 @@ class WhatsAppPlugin extends Plugin
         // Config HIER cachen, bevor osTicket den internen Cache löscht!
         // osTicket führt nach bootstrap() "$p->config = null" aus (class.plugin.php Zeile 206)
         $this->_cachedConfig = $this->getConfig();
+
+        // Nach einem Update fehlende Tabellen anlegen (enable() läuft nur beim Installieren)
+        if ($this->_cachedConfig->get('schema_version') !== self::SCHEMA_VERSION) {
+            $this->createTables();
+            $this->_cachedConfig->set('schema_version', self::SCHEMA_VERSION);
+        }
 
         // Hook: Wenn ein Agent auf ein Ticket antwortet
         Signal::connect('threadentry.created', [$this, 'onThreadEntryCreated']);
@@ -71,6 +83,21 @@ class WhatsAppPlugin extends Plugin
         Signal::connect('ticket.deleted', [$this, 'onTicketDeleted']);
         Signal::connect('model.deleted', [$this, 'onModelDeleted']);
 
+        // Hook: Aufräumen zusammen mit dem osTicket-Cron
+        Signal::connect('cron', function () {
+            WhatsAppMapping::deleteOrphaned();
+        });
+
+        // Hooks: Dialog "WhatsApp-Nummer zuordnen"
+        Signal::connect('ticket.view.more', [$this, 'onTicketMenu'], 'Ticket');
+        Signal::connect('ajax.scp', function ($dispatcher) {
+            require_once __DIR__ . '/class.WhatsAppPhoneLinkAjax.php';
+            $dispatcher->append(url('^/whatsapp/phone-link/', patterns('WhatsAppPhoneLinkAjax',
+                url_get('^(?P<id>\d+)$', 'show'),
+                url_post('^(?P<id>\d+)$', 'save')
+            )));
+        });
+
         // Hook: Eigene Adresse in der osTicket-API
         $instance = $this->_cachedConfig->getInstance();
         Signal::connect('api', function ($dispatcher) use ($instance) {
@@ -84,16 +111,29 @@ class WhatsAppPlugin extends Plugin
     /**
      * Nimmt Nachrichten des WhatsApp-Service über die osTicket-API entgegen
      *
-     * Die Adresse ist mit dem Plugin automatisch erreichbar. Deshalb ist hier,
-     * anders als bei der kopierten Datei, ein Webhook Secret Pflicht.
-     *
      * @param array $plugin IDs von Plugin und Instanz
      * @return void
      */
     function onWebhook($plugin)
     {
         require_once __DIR__ . '/class.WhatsAppEndpoint.php';
-        WhatsAppEndpoint::run($plugin, true);
+        WhatsAppEndpoint::run($plugin);
+    }
+
+    /**
+     * Ergänzt das Zahnrad-Menü von WhatsApp-Tickets
+     *
+     * @param Ticket $ticket Geöffnetes Ticket
+     * @return void
+     */
+    function onTicketMenu($ticket)
+    {
+        require_once __DIR__ . '/class.WhatsAppPhoneLinkAjax.php';
+        if (!WhatsAppMapping::findByTicketId($ticket->getId()) || !WhatsAppPhoneLinkAjax::allowed($ticket)) {
+            return;
+        }
+        printf('<li><a class="ticket-action" href="#whatsapp/phone-link/%1$d" data-redirect="tickets.php?id=%1$d">'
+            . '<i class="icon-phone"></i> WhatsApp-Nummer zuordnen</a></li>', $ticket->getId());
     }
 
     /**
@@ -348,6 +388,11 @@ class WhatsAppPlugin extends Plugin
      */
     function onModelDeleted($model)
     {
+        if ($model instanceof User) {
+            WhatsAppPhoneLink::deleteByUserId($model->getId());
+            return;
+        }
+
         if (!($model instanceof Ticket)) {
             return;
         }
@@ -356,10 +401,9 @@ class WhatsAppPlugin extends Plugin
     }
 
     /**
-     * Bereinigt WhatsApp-Mappings für ein gelöschtes Ticket
+     * Löscht die WhatsApp-Daten eines gelöschten Tickets
      *
-     * Setzt den Mapping-Status auf 'closed' damit bei der nächsten
-     * Nachricht ein neues Ticket erstellt werden kann.
+     * osTicket entfernt beim Löschen den kompletten Verlauf, das Plugin zieht hier gleich.
      *
      * @param int $ticketId ID des gelöschten Tickets
      * @return void
@@ -387,9 +431,7 @@ class WhatsAppPlugin extends Plugin
                 $api->sendMessage($mapping['phone'], $message);
             }
 
-            // Mapping auf 'closed' setzen damit ein neues Ticket erstellt werden kann
-            WhatsAppMapping::updateStatus($mapping['id'], 'closed');
-            error_log('WhatsApp Plugin: Mapping closed for deleted ticket ID: ' . $ticketId);
+            WhatsAppMapping::deleteByTicketId($ticketId);
         }
     }
 
@@ -479,7 +521,7 @@ class WhatsAppPlugin extends Plugin
     /**
      * Erstellt die Datenbanktabellen
      *
-     * Erstellt die Tabellen whatsapp_mapping und whatsapp_messages
+     * Erstellt die Tabellen whatsapp_mapping, whatsapp_messages und whatsapp_phone_link
      * falls diese noch nicht existieren.
      *
      * @return void
@@ -519,6 +561,8 @@ class WhatsAppPlugin extends Plugin
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;";
 
         db_query($sql);
+
+        WhatsAppPhoneLink::createTable();
     }
 
     /**
@@ -534,5 +578,6 @@ class WhatsAppPlugin extends Plugin
         $prefix = TABLE_PREFIX;
         db_query("DROP TABLE IF EXISTS `{$prefix}whatsapp_messages`");
         db_query("DROP TABLE IF EXISTS `{$prefix}whatsapp_mapping`");
+        db_query("DROP TABLE IF EXISTS `{$prefix}whatsapp_phone_link`");
     }
 }

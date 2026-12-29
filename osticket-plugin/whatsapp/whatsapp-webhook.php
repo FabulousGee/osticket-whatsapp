@@ -41,4 +41,4 @@ if (!$endpoint || !file_exists($endpoint)) {
 }
 
 require_once $endpoint;
-WhatsAppEndpoint::run($plugin, false);
+WhatsAppEndpoint::run($plugin);

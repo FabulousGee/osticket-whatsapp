@@ -3,7 +3,8 @@
 
 param(
     [string]$PhoneNumber = "4915123456789",
-    [string]$BaseUrl = "http://127.0.0.1:3000"
+    [string]$BaseUrl = "http://127.0.0.1:3000",
+    [Parameter(Mandatory)] [string]$ApiKey
 )
 
 Write-Host "=== Test 1: Quick Reply Buttons (Legacy) ===" -ForegroundColor Cyan
@@ -20,7 +21,7 @@ $body1 = @{
 } | ConvertTo-Json -Depth 4
 
 try {
-    Invoke-RestMethod -Uri "$BaseUrl/sendInteractive" -Method Post -Body $body1 -ContentType "application/json" | ConvertTo-Json
+    Invoke-RestMethod -Uri "$BaseUrl/sendInteractive" -Method Post -Body $body1 -Headers @{ "X-API-Key" = $ApiKey } -ContentType "application/json" | ConvertTo-Json
 } catch {
     Write-Host "Error: $($_.Exception.Message)" -ForegroundColor Red
 }
@@ -42,7 +43,7 @@ $body2 = @{
 } | ConvertTo-Json -Depth 4
 
 try {
-    Invoke-RestMethod -Uri "$BaseUrl/sendInteractive" -Method Post -Body $body2 -ContentType "application/json" | ConvertTo-Json
+    Invoke-RestMethod -Uri "$BaseUrl/sendInteractive" -Method Post -Body $body2 -Headers @{ "X-API-Key" = $ApiKey } -ContentType "application/json" | ConvertTo-Json
 } catch {
     Write-Host "Error: $($_.Exception.Message)" -ForegroundColor Red
 }
@@ -64,7 +65,7 @@ $body3 = @{
 } | ConvertTo-Json -Depth 4
 
 try {
-    Invoke-RestMethod -Uri "$BaseUrl/sendInteractive" -Method Post -Body $body3 -ContentType "application/json" | ConvertTo-Json
+    Invoke-RestMethod -Uri "$BaseUrl/sendInteractive" -Method Post -Body $body3 -Headers @{ "X-API-Key" = $ApiKey } -ContentType "application/json" | ConvertTo-Json
 } catch {
     Write-Host "Error: $($_.Exception.Message)" -ForegroundColor Red
 }

@@ -5,6 +5,34 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.0] - 2026-12-30
+
+Sicherheits-Update. Plugin und Service gemeinsam aktualisieren, siehe „Update auf 1.5.0“ in der README.
+
+### Sicherheit
+- **Rufnummer im Kundenprofil gilt nicht mehr als Nachweis:** Eine WhatsApp-Nummer wird erst mit einem Kundenprofil
+  verbunden, wenn ein Mitarbeiter sie einmalig freigibt (Zahnrad-Menü im Ticket, *WhatsApp-Nummer zuordnen*). Vorher
+  konnte jemand mit einer fremden Nummer im eigenen Profil deren WhatsApp-Tickets übernehmen.
+- **Rufnummern werden nicht mehr umgedeutet:** Eine US-Nummer wie `1 571 …` wurde als deutsche Mobilnummer gelesen und
+  bekam Zugriff auf deren Tickets.
+- **Webhook Secret ist immer Pflicht**, auch bei der kopierten `api/whatsapp-webhook.php`.
+- **API-Key ist Pflicht** für alle Endpunkte des Service außer `/health` und `/repair`. CORS ist entfernt.
+- **Abhängigkeiten aktualisiert:** Baileys 7.3.1 schließt GHSA-qvv5-jq5g-4cgg (gefälschte Nachrichten mit beliebigem
+  Absender), dazu Nodemailer 11 und alle weiteren Pakete mit bekannten Lücken.
+
+### Added
+- Whitelist und Blacklist für Dateiendungen von Anhängen, standardmäßig ist alles erlaubt.
+- Service: Dateien empfangen und senden (`/send-media`), Alarm-Mails bei Verbindungsausfall, neu verbinden per
+  Einmal-Link (`/repair`), IP-Allowlist, Logdateien mit Rotation, Zwischenspeicher für nicht zustellbare Nachrichten.
+
+### Changed
+- Wird ein Ticket gelöscht, werden auch dessen WhatsApp-Nachrichten und die Zuordnung gelöscht (bisher nur geschlossen).
+  Reste zu früher gelöschten Tickets entfernt der osTicket-Cron.
+- Node.js ab 20.19.
+
+### Removed
+- Endpunkt `/send-secure`, `/send` verlangt jetzt selbst den API-Key.
+
 ## [1.4.0] - 2026-12-29
 
 ### Added

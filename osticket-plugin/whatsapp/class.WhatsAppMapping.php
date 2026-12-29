@@ -380,57 +380,40 @@ class WhatsAppMapping
     }
 
     /**
-     * Bereinigt verwaiste Mappings
+     * Löscht Mappings und Nachrichten, deren Ticket nicht mehr existiert
      *
-     * Findet alle Mappings deren Tickets nicht mehr existieren und
-     * setzt deren Status auf 'closed'. Dies ermöglicht die Erstellung
-     * neuer Tickets bei der nächsten Nachricht.
+     * Auffangnetz zu deleteByTicketId(), läuft mit dem osTicket-Cron.
      *
-     * Sollte regelmäßig ausgeführt werden (z.B. via Cron oder
-     * maintenance.cleanup Webhook-Event).
-     *
-     * @return array Statistiken:
-     *   - checked: Anzahl geprüfter Mappings
-     *   - cleaned: Anzahl bereinigter Mappings
-     *   - errors: Anzahl Fehler
+     * @return int Anzahl gelöschter Mappings
      */
-    public static function cleanupOrphaned()
+    public static function deleteOrphaned()
     {
         $prefix = TABLE_PREFIX;
-        $now = date('Y-m-d H:i:s');
-        $stats = ['checked' => 0, 'cleaned' => 0, 'errors' => 0];
+        $result = db_query("SELECT m.id
+            FROM `{$prefix}whatsapp_mapping` m
+            LEFT JOIN `{$prefix}ticket` t ON t.ticket_id = m.ticket_id
+            WHERE t.ticket_id IS NULL");
 
-        // Alle offenen/inaktiven/aufgehobenen Mappings finden
-        $sql = "SELECT m.id, m.ticket_id, m.ticket_number
-                FROM `{$prefix}whatsapp_mapping` m
-                WHERE m.status IN ('open', 'inactive', 'unlinked')";
-
-        $result = db_query($sql);
-
+        $deleted = 0;
         while ($row = db_fetch_array($result)) {
-            $stats['checked']++;
-
-            // Prüfen ob Ticket noch existiert
-            $ticketSql = "SELECT ticket_id FROM `{$prefix}ticket` WHERE ticket_id = " . (int) $row['ticket_id'];
-            $ticketResult = db_query($ticketSql);
-            $ticketExists = db_fetch_array($ticketResult);
-
-            if (!$ticketExists) {
-                // Ticket existiert nicht mehr, Mapping schließen
-                $updateSql = "UPDATE `{$prefix}whatsapp_mapping`
-                              SET `status` = 'closed', `updated` = " . db_input($now) . "
-                              WHERE `id` = " . (int) $row['id'];
-
-                if (db_query($updateSql)) {
-                    $stats['cleaned']++;
-                    error_log('WhatsApp Plugin: Cleaned orphaned mapping ID: ' . $row['id'] . ' (Ticket #' . $row['ticket_number'] . ' deleted)');
-                } else {
-                    $stats['errors']++;
-                }
+            if (self::delete($row['id'])) {
+                $deleted++;
             }
         }
+        return $deleted;
+    }
 
-        return $stats;
+    /**
+     * Setzt den Kunden eines Mappings
+     *
+     * @param int $id Mapping-ID
+     * @param int $userId Kunde
+     * @return bool
+     */
+    public static function setUser($id, $userId)
+    {
+        return (bool) db_query('UPDATE `' . TABLE_PREFIX . 'whatsapp_mapping` SET `user_id` = ' . (int) $userId
+            . ' WHERE `id` = ' . (int) $id);
     }
 
     /**

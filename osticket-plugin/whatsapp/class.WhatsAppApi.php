@@ -135,8 +135,6 @@ class WhatsAppApi
      * Sendet eine Textnachricht via WhatsApp
      *
      * Sendet eine Nachricht an die angegebene Telefonnummer.
-     * Verwendet den /send-secure Endpoint wenn ein API-Key konfiguriert ist,
-     * sonst /send.
      *
      * @param string $phone Telefonnummer mit Ländercode (z.B. 491234567890)
      * @param string $message Nachrichtentext

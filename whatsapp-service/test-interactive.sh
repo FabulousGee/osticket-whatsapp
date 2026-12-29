@@ -4,10 +4,12 @@
 
 PHONE_NUMBER="${1:-4915123456789}"
 BASE_URL="${2:-http://127.0.0.1:3000}"
+API_KEY="${API_KEY:?Bitte API_KEY setzen (wie in .env)}"
 
 echo "=== Test 1: Quick Reply Buttons (Legacy) ==="
 curl -X POST "$BASE_URL/sendInteractive" \
   -H "Content-Type: application/json" \
+  -H "X-API-Key: $API_KEY" \
   -d '{
     "phone": "'"$PHONE_NUMBER"'",
     "type": "buttons",
@@ -24,6 +26,7 @@ echo -e "\n"
 echo "=== Test 2: List Message (Single Select) ==="
 curl -X POST "$BASE_URL/sendInteractive" \
   -H "Content-Type: application/json" \
+  -H "X-API-Key: $API_KEY" \
   -d '{
     "phone": "'"$PHONE_NUMBER"'",
     "type": "list",
@@ -42,6 +45,7 @@ echo -e "\n"
 echo "=== Test 3: Native Flow Interactive (Modern Buttons) ==="
 curl -X POST "$BASE_URL/sendInteractive" \
   -H "Content-Type: application/json" \
+  -H "X-API-Key: $API_KEY" \
   -d '{
     "phone": "'"$PHONE_NUMBER"'",
     "type": "interactive",

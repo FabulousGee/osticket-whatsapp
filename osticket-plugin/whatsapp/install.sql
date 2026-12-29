@@ -35,6 +35,15 @@ CREATE TABLE IF NOT EXISTS `%TABLE_PREFIX%whatsapp_messages` (
     FOREIGN KEY (`mapping_id`) REFERENCES `%TABLE_PREFIX%whatsapp_mapping`(`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Phone link table: customer a staff member confirmed for a WhatsApp number (user_id 0 = rejected)
+CREATE TABLE IF NOT EXISTS `%TABLE_PREFIX%whatsapp_phone_link` (
+    `phone` VARCHAR(20) NOT NULL PRIMARY KEY COMMENT 'WhatsApp number (digits only)',
+    `user_id` INT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'osTicket user ID, 0 = rejected',
+    `staff_id` INT UNSIGNED NOT NULL COMMENT 'Staff member who decided',
+    `created` DATETIME NOT NULL COMMENT 'Decision timestamp',
+    INDEX `idx_user` (`user_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- ---------------------------------------------------------------------------
 -- Migrationen fuer Bestandsinstallationen
 -- ---------------------------------------------------------------------------

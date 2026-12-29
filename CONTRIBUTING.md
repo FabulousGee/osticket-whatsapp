@@ -88,6 +88,9 @@ osticket-whatsapp/
 |       |-- class.WhatsAppMapping.php
 |       |-- class.WhatsAppWebhook.php
 |       |-- class.WhatsAppEndpoint.php
+|       |-- class.WhatsAppPhoneLink.php
+|       |-- class.WhatsAppPhoneLinkAjax.php
+|       |-- templates/           # Dialoge im Mitarbeiterbereich
 |       |-- whatsapp-webhook.php # Webhook-Endpunkt (manuelle Installation)
 |       |-- install.sql         # DB-Schema
 |
@@ -130,11 +133,12 @@ npm run dev
 npm run dev
 
 # Status pruefen
-curl http://127.0.0.1:3000/status
+curl -H "X-API-Key: DEIN_API_KEY" http://127.0.0.1:3000/status
 
 # Nachricht senden (nach QR-Scan)
 curl -X POST http://127.0.0.1:3000/send \
   -H "Content-Type: application/json" \
+  -H "X-API-Key: DEIN_API_KEY" \
   -d '{"phone":"49123456789","message":"Test"}'
 ```
 

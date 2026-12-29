@@ -1,7 +1,7 @@
  Voraussetzungen
 
  Server:
- - Node.js >= 18
+ - Node.js >= 20.19
  - PHP >= 7.4
  - osTicket >= 1.15
  - MySQL/MariaDB
@@ -11,7 +11,7 @@
 
  1. Node.js Service starten: node src/index.js
  2. QR-Code mit WhatsApp scannen
- 3. Status pruefen: curl http://localhost:3000/status
+ 3. Status pruefen: curl -H "X-API-Key: DEIN_API_KEY" http://localhost:3000/status
  4. Test-Nachricht von anderem Handy senden
  5. In osTicket pruefen ob Ticket erstellt wurde
  6. Auf Ticket antworten
